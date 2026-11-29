@@ -260,12 +260,14 @@ export class TelegramMessagingAdapter implements MessagingAdapter {
 
     if (!this.isAuthorizedSender(senderUserId, senderUsername)) {
       if (!this.normalizedAllowedUserId) {
-        applicationLogger.security(
-          '[SECURITY] Telegram rejected message: TELEGRAM_ALLOWED_USER_ID is not configured or invalid. Fail-closed authorization active.'
+        applicationLogger.warn(
+          '[SECURITY] Telegram rejected message: TELEGRAM_ALLOWED_USER_ID is not configured or invalid. Fail-closed authorization active.',
+          { scope: 'security' }
         );
       } else {
-        applicationLogger.security(
-          `[SECURITY] Telegram ignored message from unauthorized user: ${senderUserId} (@${ctx.from?.username || 'unknown'})`
+        applicationLogger.warn(
+          `[SECURITY] Telegram ignored message from unauthorized user: ${senderUserId} (@${ctx.from?.username || 'unknown'})`,
+          { scope: 'security' }
         );
       }
 
@@ -321,7 +323,10 @@ export class TelegramMessagingAdapter implements MessagingAdapter {
       }
 
       if (this.normalizedAllowedUserId) {
-        applicationLogger.security(`Telegram whitelist active. Only responding to: ${this.normalizedAllowedUserId}`);
+        applicationLogger.warn(
+          `Telegram whitelist active. Only responding to: ${this.normalizedAllowedUserId}`,
+          { scope: 'security' }
+        );
       } else {
         applicationLogger.warn(
           'TELEGRAM_ALLOWED_USER_ID is not set in .env. Inbound Telegram messages will be rejected (fail-closed).'

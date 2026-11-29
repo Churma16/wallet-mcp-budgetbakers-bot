@@ -354,8 +354,9 @@ export class MessageDispatcher {
     const processingStartTimestamp = Date.now();
     const requestReferenceInstant = new Date(processingStartTimestamp);
 
-    applicationLogger.chat(
-      `[${event.channel.toUpperCase()}] ${event.messageType} message received.`
+    applicationLogger.info(
+      `${event.messageType} message received.`,
+      { scope: event.channel }
     );
     applicationLogger.fileDetail('chat', 'Incoming User Message Event', {
       channel: event.channel,
@@ -862,8 +863,9 @@ export class MessageDispatcher {
 
       try {
         if (event.messageType === 'image' && event.imageBuffer) {
-          applicationLogger.ai(
-            `Processing receipt photo with ${this.context.brain.provider.providerName.toUpperCase()} Vision...`
+          applicationLogger.info(
+            `Processing receipt photo with ${this.context.brain.provider.providerName.toUpperCase()} Vision...`,
+            { scope: 'ai' }
           );
           const rawExtractedIntent = await this.context.brain.provider.processImageMessage(
             event.imageBuffer,
@@ -876,8 +878,9 @@ export class MessageDispatcher {
           );
           extractedIntent = validateReceiptFinancialIntentEnvelope(rawExtractedIntent);
         } else {
-          applicationLogger.ai(
-            `Analyzing message intent with ${this.context.brain.provider.providerName.toUpperCase()}...`
+          applicationLogger.info(
+            `Analyzing message intent with ${this.context.brain.provider.providerName.toUpperCase()}...`,
+            { scope: 'ai' }
           );
           extractedIntent = await this.context.brain.provider.processTextMessage(
             event.textPayload || '',
@@ -891,7 +894,7 @@ export class MessageDispatcher {
         await fallbackTracker.cleanup();
       }
 
-      applicationLogger.ai(`Decision: ${extractedIntent.action}`);
+      applicationLogger.info(`Decision: ${extractedIntent.action}`, { scope: 'ai' });
       applicationLogger.fileDetail('ai', 'Parsed Financial Intent Result', {
         action: extractedIntent.action,
         explanation: extractedIntent.explanation,
@@ -1255,8 +1258,9 @@ export class MessageDispatcher {
     }
 
     await this.context.gateway.sendTypingPresence(event.channel, event.chatIdentifier);
-    applicationLogger.ai(
-      `[Screenshot Reply] Processing receipt screenshot for pending ticket #${ticketId} with Vision...`
+    applicationLogger.info(
+      `[Screenshot Reply] Processing receipt screenshot for pending ticket #${ticketId} with Vision...`,
+      { scope: 'ai' }
     );
 
     const cachedAccounts = this.context.wallet.cache.getAccounts();

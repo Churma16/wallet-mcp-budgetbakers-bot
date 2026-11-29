@@ -52,7 +52,7 @@ async function runAiProviderVerification(): Promise<void> {
   console.log('======================================================');
 
   const testUserMessage = 'Makan siang di nasi padang sederhana 35rb bayar pakai BCA';
-  applicationLogger.chat(`Simulated WhatsApp Message: "${testUserMessage}"`);
+  applicationLogger.info(`Simulated WhatsApp Message: "${testUserMessage}"`, { scope: 'whatsapp' });
 
   const textExtractionResult = await financialAiProvider.processTextMessage(
     testUserMessage,

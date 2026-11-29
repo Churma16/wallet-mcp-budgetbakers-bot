@@ -259,7 +259,7 @@ export class CreateRecordActionHandler implements FinancialActionHandler<typeof 
     // Resolve and auto-create labels for all records
     await this.recordPreparationService.prepareRecordsForDispatch(validRecordsToCreate);
 
-    applicationLogger.mcp(`Creating ${validRecordsToCreate.length} record(s) in Wallet...`);
+    applicationLogger.info(`Creating ${validRecordsToCreate.length} record(s) in Wallet...`, { scope: 'mcp' });
 
     applicationLogger.fileDetail('mcp', 'Dispatching Record Creation to Wallet MCP', {
       recordsCount: validRecordsToCreate.length,

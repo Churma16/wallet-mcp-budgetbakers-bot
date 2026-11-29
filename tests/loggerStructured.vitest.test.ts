@@ -174,16 +174,16 @@ describe('Structured NDJSON Logger and Metadata Mapping', () => {
       expect(fileContent).toContain(`Success event [${marker}]`);
     });
 
-    it('supports backward-compatible forwarder methods: chat, ai, mcp, security', () => {
-      const marker = `FORWARDER_${Math.random().toString(36).slice(2, 8)}`;
+    it('supports standard scoped logging: telegram, ai, mcp, security', () => {
+      const marker = `SCOPED_${Math.random().toString(36).slice(2, 8)}`;
 
-      applicationLogger.chat(`Chat message received [${marker}]`);
-      applicationLogger.ai(`AI reasoning completed [${marker}]`);
-      applicationLogger.mcp(`MCP tool dispatched [${marker}]`);
-      applicationLogger.security(`Security blocked access [${marker}]`);
+      applicationLogger.info(`Telegram message received [${marker}]`, { scope: 'telegram' });
+      applicationLogger.info(`AI reasoning completed [${marker}]`, { scope: 'ai' });
+      applicationLogger.info(`MCP tool dispatched [${marker}]`, { scope: 'mcp' });
+      applicationLogger.warn(`Security blocked access [${marker}]`, { scope: 'security' });
 
       const fileContent = fs.readFileSync(todayLogFilePath, 'utf-8');
-      expect(fileContent).toContain(`Chat message received [${marker}]`);
+      expect(fileContent).toContain(`Telegram message received [${marker}]`);
       expect(fileContent).toContain(`AI reasoning completed [${marker}]`);
       expect(fileContent).toContain(`MCP tool dispatched [${marker}]`);
       expect(fileContent).toContain(`Security blocked access [${marker}]`);

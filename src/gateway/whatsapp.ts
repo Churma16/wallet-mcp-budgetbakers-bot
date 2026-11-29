@@ -477,7 +477,7 @@ export class WhatsappInboundMessageProcessor {
         const reason = this.normalizedAllowedPhoneNumbers.length > 0
           ? `WhatsApp ignored message from unauthorized sender: ${remoteJid}`
           : `WhatsApp ignored non-self message from ${remoteJid}: ALLOWED_PHONE_NUMBER is not configured (fail-closed).`;
-        applicationLogger.security(reason);
+        applicationLogger.warn(reason, { scope: 'security' });
         continue;
       }
 
@@ -801,7 +801,10 @@ export class WhatsappMessagingAdapter implements MessagingAdapter {
       this.connectionResilience.markConnected();
       applicationLogger.success('WhatsApp connection successfully established and ready!');
       if (this.normalizedAllowedPhoneNumber) {
-        applicationLogger.security(`WhatsApp whitelist active. Only responding to: ${this.normalizedAllowedPhoneNumber}`);
+        applicationLogger.warn(
+          `WhatsApp whitelist active. Only responding to: ${this.normalizedAllowedPhoneNumber}`,
+          { scope: 'security' }
+        );
       } else {
         applicationLogger.warn(
           'ALLOWED_PHONE_NUMBER is not set in .env. Inbound non-self WhatsApp messages will be rejected (fail-closed).'

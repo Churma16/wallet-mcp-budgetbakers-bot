@@ -110,8 +110,9 @@ export async function executeChatCompletionWithFallback(
 
     const heartbeatTimer = setInterval(() => {
       const elapsedExecutionSeconds = Math.round((Date.now() - startExecutionTimestamp) / 1000);
-      applicationLogger.ai(
-        `Waiting for ${providerName} [${currentCandidateModel}] response... (${elapsedExecutionSeconds}s elapsed)`
+      applicationLogger.info(
+        `Waiting for ${providerName} [${currentCandidateModel}] response... (${elapsedExecutionSeconds}s elapsed)`,
+        { scope: 'ai' }
       );
     }, 5000);
 
@@ -174,8 +175,13 @@ export async function executeChatCompletionWithFallback(
       const candidatesTokens = usageData?.completion_tokens ?? 0;
       const totalTokens = usageData?.total_tokens ?? (promptTokens + candidatesTokens);
 
-      applicationLogger.ai(
-        `${providerName} [${currentCandidateModel}] responded in ${executionDurationMilliseconds}ms | Tokens: ${totalTokens} (Prompt: ${promptTokens}, Output: ${candidatesTokens})`
+      applicationLogger.info(
+        `${providerName} [${currentCandidateModel}] responded in ${executionDurationMilliseconds}ms | Tokens: ${totalTokens} (Prompt: ${promptTokens}, Output: ${candidatesTokens})`,
+        {
+          scope: 'ai',
+          durationMs: executionDurationMilliseconds,
+          tokens: { input: promptTokens, output: candidatesTokens, total: totalTokens },
+        }
       );
 
       const tokenUsage: TokenUsageStatistics = { promptTokens, candidatesTokens, totalTokens };

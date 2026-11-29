@@ -341,7 +341,9 @@ export function normalizeLogContext(context?: unknown): LogContext | undefined {
       Object.keys(customData).length > 0
         ? typeof record.data === 'object' && record.data !== null && !Array.isArray(record.data)
           ? { ...(record.data as Record<string, unknown>), ...customData }
-          : { payload: record.data, ...customData }
+          : record.data === undefined
+            ? customData
+            : { payload: record.data, ...customData }
         : record.data;
 
     return {
@@ -609,22 +611,6 @@ export const applicationLogger = {
   },
   fatal: (message: string, context?: unknown): void => {
     logToFileAndConsole('fatal', message, context);
-  },
-  /** @deprecated Use applicationLogger.info(message, { scope: 'telegram' }) */
-  chat: (message: string, context?: unknown): void => {
-    logToFileAndConsole('info', message, { scope: 'telegram', ...(normalizeLogContext(context) || {}) });
-  },
-  /** @deprecated Use applicationLogger.info(message, { scope: 'ai' }) */
-  ai: (message: string, context?: unknown): void => {
-    logToFileAndConsole('info', message, { scope: 'ai', ...(normalizeLogContext(context) || {}) });
-  },
-  /** @deprecated Use applicationLogger.info(message, { scope: 'mcp' }) */
-  mcp: (message: string, context?: unknown): void => {
-    logToFileAndConsole('info', message, { scope: 'mcp', ...(normalizeLogContext(context) || {}) });
-  },
-  /** @deprecated Use applicationLogger.warn(message, { scope: 'security' }) */
-  security: (message: string, context?: unknown): void => {
-    logToFileAndConsole('warn', message, { scope: 'security', ...(normalizeLogContext(context) || {}) });
   },
   /**
    * Writes detailed debug information (payloads, state objects) directly to the log file
