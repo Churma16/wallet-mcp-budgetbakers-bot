@@ -65,7 +65,7 @@ export class FinancialActionExecutor {
   ): Promise<void> {
     const processingStartTimestamp = executionContext?.processingStartTimestamp ?? Date.now();
 
-    applicationLogger.mcp('Fetching updated balances...');
+    applicationLogger.info('Fetching updated balances...', { scope: 'mcp' });
     const accounts = await this.walletCacheService.refreshAccounts();
     const dictionary = getDictionary();
     const balanceReplyMessage = formatBalanceSummaryMessage(accounts, dictionary.languageCode);
@@ -88,7 +88,7 @@ export class FinancialActionExecutor {
   ): Promise<void> {
     const processingStartTimestamp = executionContext?.processingStartTimestamp ?? Date.now();
 
-    applicationLogger.mcp('Fetching current budgets...');
+    applicationLogger.info('Fetching current budgets...', { scope: 'mcp' });
     const budgets = await this.walletMcpClient.fetchBudgets();
     const dictionary = getDictionary();
     const budgetReplyMessage = formatBudgetStatusMessage(budgets, {
@@ -123,7 +123,7 @@ export class FinancialActionExecutor {
   ): Promise<void> {
     const processingStartTimestamp = executionContext?.processingStartTimestamp ?? Date.now();
 
-    applicationLogger.mcp('Fetching transaction history page...');
+    applicationLogger.info('Fetching transaction history page...', { scope: 'mcp' });
     const dictionary = getDictionary();
 
     const historyPage = await this.transactionHistoryService.getTransactionHistory(queryOptions);
@@ -193,7 +193,7 @@ export class FinancialActionExecutor {
       activeRange = '1y';
     }
 
-    applicationLogger.mcp('Computing transaction summary aggregation...');
+    applicationLogger.info('Computing transaction summary aggregation...', { scope: 'mcp' });
     const dictionary = getDictionary();
     const summaryResult = await this.transactionSummaryService.getTransactionSummary(effectiveQueryOptions, new Date(processingStartTimestamp));
 

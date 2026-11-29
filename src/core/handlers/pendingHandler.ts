@@ -286,7 +286,7 @@ export class PendingActionHandler {
       }
     }
 
-    applicationLogger.mcp(`Processing ${itemsToRecord.length} claimed transaction(s) individually...`);
+    applicationLogger.info(`Processing ${itemsToRecord.length} claimed transaction(s) individually...`, { scope: 'mcp' });
 
     const createdRecordIds = new Map<number, string>();
 
@@ -294,7 +294,7 @@ export class PendingActionHandler {
       let recordsForThisTransaction: CreateRecordInputPayload[] = [];
       try {
         recordsForThisTransaction = buildRecordsForPendingItem(item, this.walletCacheService);
-        applicationLogger.mcp(`[Ticket #${item.ticketId}] Submitting transaction...`);
+        applicationLogger.info(`[Ticket #${item.ticketId}] Submitting transaction...`, { scope: 'mcp' });
         const createResult = await this.walletMcpClient.createRecords(recordsForThisTransaction);
         recordTransactionMetrics({
           channel: event.channel,

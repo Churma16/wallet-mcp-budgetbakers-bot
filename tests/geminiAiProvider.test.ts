@@ -23,7 +23,7 @@ async function runGeminiAiVerification(): Promise<void> {
 
   const testUserMessage = 'Makan siang di bakso solo 35rb bayar pakai Gopay';
   console.log('');
-  applicationLogger.chat(`Simulated User Message: "${testUserMessage}"`);
+  applicationLogger.info(`Simulated User Message: "${testUserMessage}"`, { scope: 'telegram' });
 
   const extractionResult = await geminiAiProvider.processTextMessage(
     testUserMessage,

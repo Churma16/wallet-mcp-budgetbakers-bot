@@ -308,8 +308,9 @@ export async function coordinateInboundTransactionCandidate(
           patchPayload.labels = Array.from(new Set([...existingLabels, ...incomingLabels]));
         }
 
-        applicationLogger.mcp(
-          `[Retroactive Enrichment] Patching Wallet MCP record ${matchedRecord.id} with incoming receipt evidence...`
+        applicationLogger.info(
+          `[Retroactive Enrichment] Patching Wallet MCP record ${matchedRecord.id} with incoming receipt evidence...`,
+          { scope: 'mcp' }
         );
         await walletMcpClient.patchRecords([patchPayload]);
         applicationLogger.success(
@@ -601,8 +602,9 @@ export async function coordinateInboundTransactionCandidate(
         let createResult: Awaited<ReturnType<WalletMcpClientService['createRecords']>> | undefined;
         let recordsToCreate: CreateRecordInputPayload[] = [];
         try {
-          applicationLogger.mcp(
-            `[Auto-Record Enriched] Ticket #${enrichedItem.ticketId} qualifies for immediate dispatch. Recording to Wallet MCP...`
+          applicationLogger.info(
+            `[Auto-Record Enriched] Ticket #${enrichedItem.ticketId} qualifies for immediate dispatch. Recording to Wallet MCP...`,
+            { scope: 'mcp' }
           );
 
           if (resolvedCategory && !enrichedItem.matchedCategoryId) {
