@@ -22,9 +22,11 @@ const handleTerminationSignal = async (signalName: string): Promise<void> => {
   applicationLogger.info(`Received ${signalName}. Initiating graceful shutdown...`);
   try {
     await applicationInstance.stop();
+    applicationLogger.flushSync();
     process.exit(0);
   } catch (shutdownError) {
     applicationLogger.error(`Error during graceful shutdown: ${shutdownError}`);
+    applicationLogger.flushSync();
     process.exit(1);
   }
 };

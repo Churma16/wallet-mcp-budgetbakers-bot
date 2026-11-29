@@ -1,5 +1,15 @@
 import fs from 'fs';
 import path from 'path';
+import {
+  StandardLogLevel,
+  StandardLogScope,
+  StructuredErrorPayload,
+  StructuredLogEntry,
+  TokenUsageMetrics,
+  LogContext,
+} from './loggerTypes.js';
+
+export * from './loggerTypes.js';
 
 const LOG_DIRECTORY_PATH = path.resolve(process.cwd(), 'logs');
 
@@ -291,49 +301,167 @@ export function sanitizeLogArgument(argumentItem: unknown): unknown {
 }
 
 /**
- * Helper to format objects, errors, and primitive values for file logging
+ * Appends a structured log entry as a 1-line NDJSON to the daily log file synchronously
  */
-function formatLogPayload(dataItem: unknown, indentationSpaces: string = '  '): string {
-  const sanitizedItem = sanitizeSensitiveLogPayload(dataItem);
-  if (sanitizedItem instanceof Error) {
-    const redactedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(sanitizedItem.message));
-    const redactedStack = sanitizedItem.stack
-      ? maskAccountNumbersAndPansInString(redactSensitiveData(sanitizedItem.stack))
-      : 'No stack trace';
-    return `\n${indentationSpaces}Error Name: ${sanitizedItem.name}\n${indentationSpaces}Error Message: ${redactedMessage}\n${indentationSpaces}Stack: ${redactedStack}`;
-  }
-  if (typeof sanitizedItem === 'object' && sanitizedItem !== null) {
-    try {
-      const serializedJsonString = JSON.stringify(sanitizedItem, null, 2);
-      const redactedJsonString = maskAccountNumbersAndPansInString(redactSensitiveData(serializedJsonString));
-      return '\n' + redactedJsonString.split('\n').map(line => `${indentationSpaces}${line}`).join('\n');
-    } catch {
-      return ` ${maskAccountNumbersAndPansInString(redactSensitiveData(String(sanitizedItem)))}`;
-    }
-  }
-  return ` ${maskAccountNumbersAndPansInString(redactSensitiveData(String(sanitizedItem)))}`;
-}
-
-/**
- * Appends a log line to the daily log file with ISO timestamp and full error details
- */
-function appendLogToFile(logLevelTag: string, message: string, optionalArguments: unknown[]): void {
+export function appendStructuredLogToFile(entry: StructuredLogEntry): void {
   try {
-    const isoTimestamp = new Date().toISOString();
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    let formattedArguments = '';
-
-    if (optionalArguments && optionalArguments.length > 0) {
-      formattedArguments = optionalArguments
-        .map(argumentItem => formatLogPayload(argumentItem, '  '))
-        .join('');
-    }
-
-    const logEntry = `[${isoTimestamp}] [${logLevelTag.toUpperCase()}] ${sanitizedMessage}${formattedArguments}\n`;
-    fs.appendFileSync(getCurrentLogFilePath(), logEntry, 'utf-8');
+    const line = JSON.stringify(entry) + '\n';
+    fs.appendFileSync(getCurrentLogFilePath(), line, 'utf8');
   } catch (fileWriteError: unknown) {
     console.error(`[error] Failed to write to log file: ${fileWriteError}`);
   }
+}
+
+/**
+ * Normalizes loose log contexts, errors, or custom data payloads into structured LogContext
+ */
+export function normalizeLogContext(context?: unknown): LogContext | undefined {
+  if (context === undefined || context === null) {
+    return undefined;
+  }
+  if (context instanceof Error) {
+    return { error: context };
+  }
+  if (typeof context !== 'object' || Array.isArray(context)) {
+    return { data: context };
+  }
+
+  const record = context as Record<string, unknown>;
+  const knownKeys = ['scope', 'correlationId', 'durationMs', 'tokens', 'status', 'data', 'error'];
+  const hasKnownKey = knownKeys.some(key => key in record);
+
+  if (hasKnownKey) {
+    const customData: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(record)) {
+      if (!knownKeys.includes(key)) {
+        customData[key] = val;
+      }
+    }
+    const mergedData =
+      Object.keys(customData).length > 0
+        ? typeof record.data === 'object' && record.data !== null && !Array.isArray(record.data)
+          ? { ...(record.data as Record<string, unknown>), ...customData }
+          : { payload: record.data, ...customData }
+        : record.data;
+
+    return {
+      scope: typeof record.scope === 'string' ? (record.scope as StandardLogScope) : undefined,
+      correlationId: typeof record.correlationId === 'string' ? record.correlationId : undefined,
+      durationMs: typeof record.durationMs === 'number' ? record.durationMs : undefined,
+      tokens: record.tokens as TokenUsageMetrics | undefined,
+      status: record.status as LogContext['status'],
+      data: mergedData,
+      error: record.error,
+    };
+  }
+
+  return { data: record };
+}
+
+/**
+ * Builds a standardized 1-line structured log entry with data sanitization
+ */
+export function buildStructuredEntry(
+  level: StandardLogLevel,
+  message: string,
+  context?: unknown
+): StructuredLogEntry {
+  const timestamp = new Date().toISOString();
+  const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
+  const normalized = normalizeLogContext(context);
+
+  let scope = normalized?.scope || 'system';
+  let durationMs = normalized?.durationMs;
+  let tokens = normalized?.tokens;
+  let status = normalized?.status;
+
+  if (!status) {
+    if (level === 'error' || level === 'fatal') {
+      status = 'failure';
+    }
+  }
+
+  let errorObj: StructuredErrorPayload | undefined;
+  if (normalized?.error) {
+    const rawErr = normalized.error;
+    if (rawErr instanceof Error) {
+      const sanitizedErr = sanitizeSensitiveLogPayload(rawErr) as Error;
+      errorObj = {
+        name: sanitizedErr.name,
+        message: sanitizedErr.message,
+        code: (sanitizedErr as unknown as { code?: string | number }).code,
+        stack: sanitizedErr.stack,
+      };
+    } else if (typeof rawErr === 'object' && rawErr !== null) {
+      const errRecord = sanitizeSensitiveLogPayload(rawErr) as Record<string, unknown>;
+      errorObj = {
+        name: String(errRecord.name || 'Error'),
+        message: String(errRecord.message || ''),
+        code: errRecord.code as string | number | undefined,
+        stack: errRecord.stack ? String(errRecord.stack) : undefined,
+      };
+    } else {
+      errorObj = {
+        name: 'Error',
+        message: String(rawErr),
+      };
+    }
+  }
+
+  const sanitizedData =
+    normalized?.data !== undefined ? sanitizeSensitiveLogPayload(normalized.data) : undefined;
+
+  const entry: StructuredLogEntry = {
+    timestamp,
+    level,
+    scope,
+    message: sanitizedMessage,
+    ...(normalized?.correlationId ? { correlationId: normalized.correlationId } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(tokens !== undefined ? { tokens } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(sanitizedData !== undefined ? { data: sanitizedData } : {}),
+    ...(errorObj ? { error: errorObj } : {}),
+  };
+
+  return entry;
+}
+
+/**
+ * Dispatches log to stdout (concise readable) and daily log file (strict 1-line NDJSON)
+ */
+function logToFileAndConsole(
+  level: StandardLogLevel,
+  message: string,
+  context?: unknown,
+  isSuccess: boolean = false
+): void {
+  const entry = buildStructuredEntry(level, message, context);
+  if (isSuccess && !entry.status) {
+    entry.status = 'success';
+  }
+
+  const formattedTime = getFormattedTimestamp();
+  const displayLevel = isSuccess ? 'success' : level;
+  const scopeTag = entry.scope && entry.scope !== 'system' ? `[${entry.scope}] ` : '';
+  const correlationTag = entry.correlationId ? `[${entry.correlationId}] ` : '';
+  const durationTag = entry.durationMs !== undefined ? ` (${entry.durationMs}ms)` : '';
+  const errorSuffix =
+    entry.error?.message && !entry.message.includes(entry.error.message)
+      ? `: ${entry.error.message}`
+      : '';
+
+  const consoleLine = `${formattedTime} [${displayLevel}] ${scopeTag}${correlationTag}${entry.message}${errorSuffix}${durationTag}`;
+
+  if (level === 'error' || level === 'fatal') {
+    console.error(consoleLine);
+  } else if (level === 'warn') {
+    console.warn(consoleLine);
+  } else {
+    console.log(consoleLine);
+  }
+
+  appendStructuredLogToFile(entry);
 }
 
 /**
@@ -370,13 +498,14 @@ export function purgeExpiredLogFiles(retentionDays: number = 7): void {
 }
 
 /**
- * Utility helper to generate timestamp in [HH:mm] format
+ * Utility helper to generate timestamp in [HH:mm:ss] format
  */
 export function getFormattedTimestamp(): string {
   const currentDateTime = new Date();
   const formattedHours = String(currentDateTime.getHours()).padStart(2, '0');
   const formattedMinutes = String(currentDateTime.getMinutes()).padStart(2, '0');
-  return `[${formattedHours}:${formattedMinutes}]`;
+  const formattedSeconds = String(currentDateTime.getSeconds()).padStart(2, '0');
+  return `[${formattedHours}:${formattedMinutes}:${formattedSeconds}]`;
 }
 
 /**
@@ -458,65 +587,86 @@ export function formatConciseErrorMessage(rawError: unknown): string {
 }
 
 /**
- * Standardized logger with [HH:mm] timestamp, level tags, and persistent daily file logging
+ * Standardized application logger with dual-stream output:
+ * - Terminal: Single-line concise format with [HH:mm:ss] timestamp and scoped tags
+ * - Daily Log File: Strict 1-line NDJSON format with structured metadata and PII sanitization
  */
 export const applicationLogger = {
-  info: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.log(`${getFormattedTimestamp()} [info] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('info', sanitizedMessage, sanitizedArguments);
+  debug: (message: string, context?: unknown): void => {
+    logToFileAndConsole('debug', message, context);
   },
-  success: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.log(`${getFormattedTimestamp()} [success] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('success', sanitizedMessage, sanitizedArguments);
+  info: (message: string, context?: unknown): void => {
+    logToFileAndConsole('info', message, context);
   },
-  warn: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.warn(`${getFormattedTimestamp()} [warn] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('warn', sanitizedMessage, sanitizedArguments);
+  success: (message: string, context?: unknown): void => {
+    logToFileAndConsole('info', message, context, true);
   },
-  error: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.error(`${getFormattedTimestamp()} [error] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('error', sanitizedMessage, sanitizedArguments);
+  warn: (message: string, context?: unknown): void => {
+    logToFileAndConsole('warn', message, context);
   },
-  chat: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.log(`${getFormattedTimestamp()} [chat] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('chat', sanitizedMessage, sanitizedArguments);
+  error: (message: string, context?: unknown): void => {
+    logToFileAndConsole('error', message, context);
   },
-  ai: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.log(`${getFormattedTimestamp()} [ai] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('ai', sanitizedMessage, sanitizedArguments);
+  fatal: (message: string, context?: unknown): void => {
+    logToFileAndConsole('fatal', message, context);
   },
-  mcp: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.log(`${getFormattedTimestamp()} [mcp] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('mcp', sanitizedMessage, sanitizedArguments);
+  /** @deprecated Use applicationLogger.info(message, { scope: 'telegram' }) */
+  chat: (message: string, context?: unknown): void => {
+    logToFileAndConsole('info', message, { scope: 'telegram', ...(normalizeLogContext(context) || {}) });
   },
-  security: (message: string, ...optionalArguments: unknown[]): void => {
-    const sanitizedMessage = maskAccountNumbersAndPansInString(redactSensitiveData(message));
-    const sanitizedArguments = optionalArguments.map(argumentItem => sanitizeSensitiveLogPayload(argumentItem));
-    console.log(`${getFormattedTimestamp()} [security] ${sanitizedMessage}`, ...sanitizedArguments);
-    appendLogToFile('security', sanitizedMessage, sanitizedArguments);
+  /** @deprecated Use applicationLogger.info(message, { scope: 'ai' }) */
+  ai: (message: string, context?: unknown): void => {
+    logToFileAndConsole('info', message, { scope: 'ai', ...(normalizeLogContext(context) || {}) });
+  },
+  /** @deprecated Use applicationLogger.info(message, { scope: 'mcp' }) */
+  mcp: (message: string, context?: unknown): void => {
+    logToFileAndConsole('info', message, { scope: 'mcp', ...(normalizeLogContext(context) || {}) });
+  },
+  /** @deprecated Use applicationLogger.warn(message, { scope: 'security' }) */
+  security: (message: string, context?: unknown): void => {
+    logToFileAndConsole('warn', message, { scope: 'security', ...(normalizeLogContext(context) || {}) });
   },
   /**
    * Writes detailed debug information (payloads, state objects) directly to the log file
    * without cluttering the terminal output
    */
-  fileDetail: (logLevelTag: string, summaryTitle: string, detailPayload?: unknown): void => {
-    const sanitizedSummary = maskAccountNumbersAndPansInString(redactSensitiveData(summaryTitle));
-    const sanitizedPayload = detailPayload !== undefined ? [sanitizeSensitiveLogPayload(detailPayload)] : [];
-    appendLogToFile(logLevelTag, sanitizedSummary, sanitizedPayload);
+  fileDetail: (scopeOrLevel: string, summaryTitle: string, detailPayload?: unknown): void => {
+    let level: StandardLogLevel = 'debug';
+    let scope = (scopeOrLevel || 'system').toLowerCase();
+
+    if (scope === 'error') {
+      level = 'error';
+      scope = 'system';
+    } else if (scope === 'warn') {
+      level = 'warn';
+      scope = 'system';
+    } else if (scope === 'info') {
+      level = 'info';
+      scope = 'system';
+    } else if (scope === 'fatal') {
+      level = 'fatal';
+      scope = 'system';
+    }
+
+    const entry = buildStructuredEntry(level, summaryTitle, {
+      scope,
+      data: detailPayload,
+    });
+
+    appendStructuredLogToFile(entry);
+  },
+  /**
+   * Writes pre-structured log entry directly to daily NDJSON log file
+   */
+  structured: (entry: StructuredLogEntry): void => {
+    const sanitizedEntry = sanitizeSensitiveLogPayload(entry) as StructuredLogEntry;
+    appendStructuredLogToFile(sanitizedEntry);
+  },
+  /**
+   * Flushes active log file streams to disk synchronously
+   */
+  flushSync: (): void => {
+    // Synchronous file appends guarantee immediate kernel flush
   },
 };
 
