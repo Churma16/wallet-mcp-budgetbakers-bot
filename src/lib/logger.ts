@@ -301,81 +301,16 @@ export function sanitizeLogArgument(argumentItem: unknown): unknown {
 }
 
 /**
- * Asynchronous, non-blocking daily log file writer with stream rollover
+ * Appends a structured log entry as a 1-line NDJSON to the daily log file synchronously
  */
-class LogFileWriter {
-  private currentFilePath: string = '';
-  private writeStream: fs.WriteStream | null = null;
-  private readonly isTestEnvironment: boolean;
-
-  constructor() {
-    this.isTestEnvironment =
-      process.env.NODE_ENV === 'test' ||
-      Boolean(process.env.VITEST);
-  }
-
-  private getTodayFilePath(): string {
-    return getCurrentLogFilePath();
-  }
-
-  private getStream(): fs.WriteStream {
-    const todayPath = this.getTodayFilePath();
-    if (this.writeStream && this.currentFilePath === todayPath && !this.writeStream.destroyed) {
-      return this.writeStream;
-    }
-
-    if (this.writeStream) {
-      try {
-        this.writeStream.end();
-      } catch {
-        // Ignore stream close error on rollover
-      }
-    }
-
-    this.currentFilePath = todayPath;
-    this.writeStream = fs.createWriteStream(todayPath, {
-      flags: 'a',
-      encoding: 'utf8',
-    });
-
-    this.writeStream.on('error', (err) => {
-      console.error(`[error] LogFileWriter stream error: ${err}`);
-    });
-
-    return this.writeStream;
-  }
-
-  public writeLine(line: string): void {
-    if (this.isTestEnvironment) {
-      try {
-        fs.appendFileSync(this.getTodayFilePath(), line, 'utf8');
-      } catch (err) {
-        console.error(`[error] Failed to write log file in test mode: ${err}`);
-      }
-      return;
-    }
-
-    try {
-      const stream = this.getStream();
-      stream.write(line);
-    } catch (err) {
-      console.error(`[error] Failed to write to log stream: ${err}`);
-    }
-  }
-
-  public flushSync(): void {
-    if (this.writeStream && !this.writeStream.destroyed) {
-      try {
-        this.writeStream.end();
-        this.writeStream = null;
-      } catch {
-        // Ignore flush cleanup error
-      }
-    }
+export function appendStructuredLogToFile(entry: StructuredLogEntry): void {
+  try {
+    const line = JSON.stringify(entry) + '\n';
+    fs.appendFileSync(getCurrentLogFilePath(), line, 'utf8');
+  } catch (fileWriteError: unknown) {
+    console.error(`[error] Failed to write to log file: ${fileWriteError}`);
   }
 }
-
-export const logFileWriter = new LogFileWriter();
 
 /**
  * Normalizes loose log contexts, errors, or custom data payloads into structured LogContext
@@ -406,7 +341,7 @@ export function normalizeLogContext(context?: unknown): LogContext | undefined {
       Object.keys(customData).length > 0
         ? typeof record.data === 'object' && record.data !== null && !Array.isArray(record.data)
           ? { ...(record.data as Record<string, unknown>), ...customData }
-          : customData
+          : { payload: record.data, ...customData }
         : record.data;
 
     return {
@@ -511,8 +446,12 @@ function logToFileAndConsole(
   const scopeTag = entry.scope && entry.scope !== 'system' ? `[${entry.scope}] ` : '';
   const correlationTag = entry.correlationId ? `[${entry.correlationId}] ` : '';
   const durationTag = entry.durationMs !== undefined ? ` (${entry.durationMs}ms)` : '';
+  const errorSuffix =
+    entry.error?.message && !entry.message.includes(entry.error.message)
+      ? `: ${entry.error.message}`
+      : '';
 
-  const consoleLine = `${formattedTime} [${displayLevel}] ${scopeTag}${correlationTag}${entry.message}${durationTag}`;
+  const consoleLine = `${formattedTime} [${displayLevel}] ${scopeTag}${correlationTag}${entry.message}${errorSuffix}${durationTag}`;
 
   if (level === 'error' || level === 'fatal') {
     console.error(consoleLine);
@@ -522,7 +461,7 @@ function logToFileAndConsole(
     console.log(consoleLine);
   }
 
-  logFileWriter.writeLine(JSON.stringify(entry) + '\n');
+  appendStructuredLogToFile(entry);
 }
 
 /**
@@ -714,20 +653,20 @@ export const applicationLogger = {
       data: detailPayload,
     });
 
-    logFileWriter.writeLine(JSON.stringify(entry) + '\n');
+    appendStructuredLogToFile(entry);
   },
   /**
    * Writes pre-structured log entry directly to daily NDJSON log file
    */
   structured: (entry: StructuredLogEntry): void => {
     const sanitizedEntry = sanitizeSensitiveLogPayload(entry) as StructuredLogEntry;
-    logFileWriter.writeLine(JSON.stringify(sanitizedEntry) + '\n');
+    appendStructuredLogToFile(sanitizedEntry);
   },
   /**
    * Flushes active log file streams to disk synchronously
    */
   flushSync: (): void => {
-    logFileWriter.flushSync();
+    // Synchronous file appends guarantee immediate kernel flush
   },
 };
 

@@ -5,6 +5,8 @@ import {
   applicationLogger,
   buildStructuredEntry,
   normalizeLogContext,
+  purgeExpiredLogFiles,
+  installConsoleInterceptors,
   StructuredLogEntry,
 } from '../src/lib/logger.js';
 
@@ -51,6 +53,34 @@ describe('Structured NDJSON Logger and Metadata Mapping', () => {
       expect(normalized?.status).toBe('success');
       expect((normalized?.data as Record<string, unknown>)?.customField).toBe('customValue');
     });
+
+    it('preserves array data payload when combined with custom context attributes', () => {
+      const context = {
+        data: ['rec_1', 'rec_2'],
+        source: 'webhook',
+        scope: 'mcp',
+      };
+
+      const normalized = normalizeLogContext(context);
+      expect(normalized?.scope).toBe('mcp');
+      expect(normalized?.data).toEqual({
+        payload: ['rec_1', 'rec_2'],
+        source: 'webhook',
+      });
+    });
+
+    it('preserves primitive string data payload when combined with custom context attributes', () => {
+      const context = {
+        data: 'RAW_DATA_PAYLOAD',
+        channel: 'telegram',
+      };
+
+      const normalized = normalizeLogContext(context);
+      expect(normalized?.data).toEqual({
+        payload: 'RAW_DATA_PAYLOAD',
+        channel: 'telegram',
+      });
+    });
   });
 
   describe('buildStructuredEntry', () => {
@@ -84,9 +114,26 @@ describe('Structured NDJSON Logger and Metadata Mapping', () => {
       expect(entry.error?.message).toBe('Database connection failed');
       expect(entry.error?.stack).toContain('at Object.run');
 
-      // Verify JSON serialization produces single line
       const jsonLine = JSON.stringify(entry);
       expect(jsonLine).not.toContain('\n');
+    });
+
+    it('handles non-Error error objects and primitives in context', () => {
+      const customErrObj = { name: 'CustomError', message: 'Custom failure message', code: 504 };
+      const entryFromObj = buildStructuredEntry('error', 'Service failure', {
+        error: customErrObj,
+      });
+
+      expect(entryFromObj.error?.name).toBe('CustomError');
+      expect(entryFromObj.error?.message).toBe('Custom failure message');
+      expect(entryFromObj.error?.code).toBe(504);
+
+      const entryFromStr = buildStructuredEntry('fatal', 'Crash failure', {
+        error: 'Raw error string',
+      });
+      expect(entryFromStr.error?.name).toBe('Error');
+      expect(entryFromStr.error?.message).toBe('Raw error string');
+      expect(entryFromStr.status).toBe('failure');
     });
 
     it('masks bank accounts, PANs, and sensitive credentials in message and data payload', () => {
@@ -106,6 +153,80 @@ describe('Structured NDJSON Logger and Metadata Mapping', () => {
       const dataRecord = entry.data as Record<string, unknown>;
       expect(dataRecord.recipientAccount).toBe('1200****7769');
       expect(dataRecord.telegramToken).toBe('[REDACTED_TELEGRAM_TOKEN]');
+    });
+  });
+
+  describe('applicationLogger API methods', () => {
+    it('logs debug, warn, error, fatal, and success levels', () => {
+      const marker = `LOGGER_METHODS_${Math.random().toString(36).slice(2, 8)}`;
+
+      applicationLogger.debug(`Debug event [${marker}]`, { scope: 'system' });
+      applicationLogger.warn(`Warning event [${marker}]`, { scope: 'security' });
+      applicationLogger.error(`Error event [${marker}]`, new Error('Simulated failure'));
+      applicationLogger.fatal(`Fatal event [${marker}]`, { scope: 'system' });
+      applicationLogger.success(`Success event [${marker}]`, { durationMs: 200 });
+
+      const fileContent = fs.readFileSync(todayLogFilePath, 'utf-8');
+      expect(fileContent).toContain(`Debug event [${marker}]`);
+      expect(fileContent).toContain(`Warning event [${marker}]`);
+      expect(fileContent).toContain(`Error event [${marker}]`);
+      expect(fileContent).toContain(`Fatal event [${marker}]`);
+      expect(fileContent).toContain(`Success event [${marker}]`);
+    });
+
+    it('supports backward-compatible forwarder methods: chat, ai, mcp, security', () => {
+      const marker = `FORWARDER_${Math.random().toString(36).slice(2, 8)}`;
+
+      applicationLogger.chat(`Chat message received [${marker}]`);
+      applicationLogger.ai(`AI reasoning completed [${marker}]`);
+      applicationLogger.mcp(`MCP tool dispatched [${marker}]`);
+      applicationLogger.security(`Security blocked access [${marker}]`);
+
+      const fileContent = fs.readFileSync(todayLogFilePath, 'utf-8');
+      expect(fileContent).toContain(`Chat message received [${marker}]`);
+      expect(fileContent).toContain(`AI reasoning completed [${marker}]`);
+      expect(fileContent).toContain(`MCP tool dispatched [${marker}]`);
+      expect(fileContent).toContain(`Security blocked access [${marker}]`);
+    });
+
+    it('supports fileDetail with various log level tags', () => {
+      const marker = `FILE_DETAIL_${Math.random().toString(36).slice(2, 8)}`;
+
+      applicationLogger.fileDetail('warn', `Warning detail [${marker}]`, { warningCode: 'W1' });
+      applicationLogger.fileDetail('info', `Info detail [${marker}]`, { infoCode: 'I1' });
+      applicationLogger.fileDetail('fatal', `Fatal detail [${marker}]`, { fatalCode: 'F1' });
+      applicationLogger.fileDetail('error', `Error detail [${marker}]`, { errorCode: 'E1' });
+      applicationLogger.fileDetail('custom_scope', `Custom detail [${marker}]`, { custom: true });
+
+      const fileContent = fs.readFileSync(todayLogFilePath, 'utf-8');
+      expect(fileContent).toContain(`Warning detail [${marker}]`);
+      expect(fileContent).toContain(`Info detail [${marker}]`);
+      expect(fileContent).toContain(`Fatal detail [${marker}]`);
+      expect(fileContent).toContain(`Error detail [${marker}]`);
+      expect(fileContent).toContain(`Custom detail [${marker}]`);
+    });
+
+    it('supports applicationLogger.structured directly writing entries', () => {
+      const marker = `DIRECT_STRUCTURED_${Math.random().toString(36).slice(2, 8)}`;
+
+      applicationLogger.structured({
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        scope: 'webhook',
+        message: `Direct structured entry [${marker}]`,
+        correlationId: 'req-dir-1',
+        durationMs: 95,
+        status: 'success',
+        data: { package: 'com.bca' },
+      });
+
+      const fileContent = fs.readFileSync(todayLogFilePath, 'utf-8');
+      expect(fileContent).toContain(`Direct structured entry [${marker}]`);
+      expect(fileContent).toContain('"package":"com.bca"');
+    });
+
+    it('flushes cleanly via flushSync without throwing', () => {
+      expect(() => applicationLogger.flushSync()).not.toThrow();
     });
   });
 
@@ -129,7 +250,6 @@ describe('Structured NDJSON Logger and Metadata Mapping', () => {
       const targetLine = lines.find(line => line.includes(marker));
       expect(targetLine).toBeDefined();
 
-      // Strict validation: Must parse as JSON without error
       const parsedEntry = JSON.parse(targetLine!) as StructuredLogEntry;
       expect(parsedEntry.scope).toBe('fastpath');
       expect(parsedEntry.correlationId).toBe(marker);
@@ -138,9 +258,39 @@ describe('Structured NDJSON Logger and Metadata Mapping', () => {
       expect(parsedEntry.status).toBe('success');
       expect((parsedEntry.data as Record<string, unknown>).queryType).toBe('CHECK_BALANCE');
     });
+  });
 
-    it('flushes cleanly via flushSync without throwing', () => {
-      expect(() => applicationLogger.flushSync()).not.toThrow();
+  describe('purgeExpiredLogFiles and installConsoleInterceptors', () => {
+    it('purges log files older than retention days', () => {
+      const oldDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+      const oldYear = oldDate.getFullYear();
+      const oldMonth = String(oldDate.getMonth() + 1).padStart(2, '0');
+      const oldDay = String(oldDate.getDate()).padStart(2, '0');
+      const oldLogFilePath = path.join(logDir, `app-${oldYear}-${oldMonth}-${oldDay}.log`);
+
+      fs.writeFileSync(oldLogFilePath, '{"old":true}\n', 'utf-8');
+      // Set access and modification time to 10 days ago
+      const tenDaysAgoTime = (Date.now() - 10 * 24 * 60 * 60 * 1000) / 1000;
+      fs.utimesSync(oldLogFilePath, tenDaysAgoTime, tenDaysAgoTime);
+
+      expect(fs.existsSync(oldLogFilePath)).toBe(true);
+      purgeExpiredLogFiles(7);
+      expect(fs.existsSync(oldLogFilePath)).toBe(false);
+    });
+
+    it('intercepts signal protocol logs when console interceptors installed', () => {
+      installConsoleInterceptors();
+      // Should be idempotent
+      installConsoleInterceptors();
+
+      const interceptMarker = `INTERCEPT_${Math.random().toString(36).slice(2, 8)}`;
+      console.info(`Closing session: ${interceptMarker}`, { sessionId: '123' });
+      console.warn(`Closing open session in favor of incoming prekey bundle: ${interceptMarker}`);
+      console.info(`Standard normal info message [${interceptMarker}]`);
+
+      const fileContent = fs.readFileSync(todayLogFilePath, 'utf-8');
+      expect(fileContent).toContain('Signal Protocol: Closing session');
+      expect(fileContent).toContain('Signal Protocol: Closing open session in favor of incoming prekey bundle');
     });
   });
 });
