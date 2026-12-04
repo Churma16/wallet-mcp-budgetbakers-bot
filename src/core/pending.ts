@@ -124,7 +124,7 @@ export class PendingTransactionService {
 
   constructor(
     private readonly storageFilePath?: string,
-    defaultTimeToLiveMilliseconds: number = 24 * 60 * 60 * 1000 // 24 hours (1 day)
+    defaultTimeToLiveMilliseconds: number = 72 * 60 * 60 * 1000 // 72 hours (3 days)
   ) {
     this.defaultTimeToLiveMilliseconds = defaultTimeToLiveMilliseconds;
     if (this.storageFilePath) {

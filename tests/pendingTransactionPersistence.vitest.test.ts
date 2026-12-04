@@ -34,7 +34,7 @@ describe('Pending Transaction Queue Persistence & Category Safeguards', () => {
       expect(service.getNextTicketSequentialId()).toBe(1);
     });
 
-    it('sets default TTL to exactly 24 hours (1 day) for new pending transactions and drafts', () => {
+    it('sets default TTL to exactly 72 hours (3 days) for new pending transactions and drafts', () => {
       const service = new PendingTransactionService();
       const item = service.addPendingTransaction({
         sourceType: 'EMAIL',
@@ -68,8 +68,8 @@ describe('Pending Transaction Queue Persistence & Category Safeguards', () => {
       const itemTtl = item.expiresAt.getTime() - item.createdAt.getTime();
       const draftTtl = draft.expiresAt.getTime() - draft.createdAt.getTime();
 
-      expect(itemTtl).toBe(24 * 60 * 60 * 1000);
-      expect(draftTtl).toBe(24 * 60 * 60 * 1000);
+      expect(itemTtl).toBe(72 * 60 * 60 * 1000);
+      expect(draftTtl).toBe(72 * 60 * 60 * 1000);
     });
 
     it('persists a newly registered pending transaction to disk and restores it', () => {
