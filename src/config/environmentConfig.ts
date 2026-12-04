@@ -115,6 +115,7 @@ export interface ApplicationEnvironmentConfiguration {
   categoryContextFilePath: string;
   dataStoragePath: string;
   pendingTransactionsStoragePath: string;
+  pendingTransactionTtlMs: number;
   transactionMessageStoragePath: string;
   enrichmentPoolStoragePath: string;
   inboundNotificationStoragePath: string;
@@ -423,6 +424,18 @@ export function loadEnvironmentConfiguration(
     './data'
   ).trim();
 
+  const parsedPendingTransactionTtlHours = Number.parseInt(
+    process.env.PENDING_TRANSACTION_TTL_HOURS || '72',
+    10
+  );
+  const pendingTransactionTtlMs =
+    (Number.isNaN(parsedPendingTransactionTtlHours) || parsedPendingTransactionTtlHours <= 0
+      ? 72
+      : parsedPendingTransactionTtlHours) *
+    60 *
+    60 *
+    1000;
+
   const pendingTransactionsStoragePath = (
     process.env.PENDING_TRANSACTIONS_STORAGE_PATH ||
     path.join(dataStoragePath, 'pending_transactions.json')
@@ -511,6 +524,7 @@ export function loadEnvironmentConfiguration(
     categoryContextFilePath,
     dataStoragePath,
     pendingTransactionsStoragePath,
+    pendingTransactionTtlMs,
     transactionMessageStoragePath,
     enrichmentPoolStoragePath,
     inboundNotificationStoragePath,
