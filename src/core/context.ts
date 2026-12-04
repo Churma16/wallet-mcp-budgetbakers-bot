@@ -104,7 +104,10 @@ export function createAppContext(customConfig?: ApplicationEnvironmentConfigurat
   const semanticBoundary = new SemanticToolBoundary();
 
   const gateway = new MessagingGatewayService();
-  const pending = new PendingTransactionService(config.pendingTransactionsStoragePath);
+  const pending = new PendingTransactionService(
+    config.pendingTransactionsStoragePath,
+    config.pendingTransactionTtlMs
+  );
   InboundReferenceRegistry.getInstance(config.inboundReferenceRegistryStoragePath);
   const emailCorrelation = new TransactionCorrelationEngine();
   const notificationStore = new InboundNotificationStore(config.inboundNotificationStoragePath);

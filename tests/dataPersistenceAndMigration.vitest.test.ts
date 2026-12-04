@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { loadEnvironmentConfiguration } from '../src/config/environmentConfig.js';
+import { createAppContext } from '../src/core/context.js';
 
 describe('Data Persistence & Storage Configuration', () => {
   let tempBaseDir: string;
@@ -65,5 +66,39 @@ describe('Data Persistence & Storage Configuration', () => {
     const config = loadEnvironmentConfiguration();
     expect(config.pendingTransactionsStoragePath).toBe(customPending);
     expect(config.transactionMessageStoragePath).toBe(path.join(customDataDir, 'transaction_message_mappings.json'));
+  });
+
+  it('defaults pendingTransactionTtlMs to 72 hours (3 days) and validates PENDING_TRANSACTION_TTL_HOURS', () => {
+    delete process.env.PENDING_TRANSACTION_TTL_HOURS;
+    expect(loadEnvironmentConfiguration().pendingTransactionTtlMs).toBe(72 * 60 * 60 * 1000);
+
+    process.env.PENDING_TRANSACTION_TTL_HOURS = '48';
+    expect(loadEnvironmentConfiguration().pendingTransactionTtlMs).toBe(48 * 60 * 60 * 1000);
+
+    process.env.PENDING_TRANSACTION_TTL_HOURS = '0';
+    expect(loadEnvironmentConfiguration().pendingTransactionTtlMs).toBe(72 * 60 * 60 * 1000);
+
+    process.env.PENDING_TRANSACTION_TTL_HOURS = 'invalid';
+    expect(loadEnvironmentConfiguration().pendingTransactionTtlMs).toBe(72 * 60 * 60 * 1000);
+  });
+
+  it('wires config.pendingTransactionTtlMs into AppContext PendingTransactionService', () => {
+    delete process.env.PENDING_TRANSACTION_TTL_HOURS;
+    process.env.DATA_STORAGE_PATH = tempBaseDir;
+
+    const appContext = createAppContext(loadEnvironmentConfiguration());
+    const item = appContext.pending.addPendingTransaction({
+      sourceType: 'EMAIL',
+      bankDisplayName: 'Bank Jago',
+      accountNameHint: 'Jago Expense',
+      counterParty: 'Jago',
+      amount: -44000,
+      transactionType: 'EXPENSE',
+      matchedAccountId: 'acc-1',
+      note: 'Kuota XL',
+      recordDate: '2026-10-22T03:34:03.000Z',
+    });
+
+    expect(item.expiresAt.getTime() - item.createdAt.getTime()).toBe(72 * 60 * 60 * 1000);
   });
 });
