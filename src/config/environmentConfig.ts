@@ -87,6 +87,11 @@ export interface ApplicationEnvironmentConfiguration {
   aiRoutingStrategy: AiModelRoutingStrategy;
   aiRequestTimeoutMilliseconds: number;
 
+  ocrEnabled: boolean;
+  ocrServiceUrl: string;
+  ocrTimeoutMilliseconds: number;
+  ocrFallbackToVision: boolean;
+
   geminiApiKey: string;
   geminiModel: string;
   geminiFallbackModels: string[];
@@ -231,6 +236,10 @@ export const APPLICATION_CONFIG_ENV_KEYS: readonly string[] = [
   'AI_FALLBACK_MODELS',
   'AI_ROUTING_STRATEGY',
   'AI_TIMEOUT_SECONDS',
+  'OCR_ENABLED',
+  'OCR_SERVICE_URL',
+  'OCR_TIMEOUT_MS',
+  'OCR_FALLBACK_TO_VISION',
   'GEMINI_API_KEY',
   'GEMINI_MODEL',
   'GEMINI_FALLBACK_MODELS',
@@ -351,6 +360,14 @@ export function loadEnvironmentConfiguration(
     10
   ) || 25;
   const aiRequestTimeoutMilliseconds = aiRequestTimeoutSeconds * 1000;
+
+  const ocrEnabled = process.env.OCR_ENABLED === 'true';
+  const ocrServiceUrl = process.env.OCR_SERVICE_URL?.trim() || '';
+  const ocrTimeoutMilliseconds = Math.max(
+    1000,
+    Number.parseInt(process.env.OCR_TIMEOUT_MS || '15000', 10) || 15000
+  );
+  const ocrFallbackToVision = process.env.OCR_FALLBACK_TO_VISION !== 'false';
 
   const walletMcpBaseUrl = process.env.WALLET_MCP_BASE_URL || 'https://mcp.wallet.budgetbakers.com';
   const walletMcpAccessToken = process.env.WALLET_MCP_ACCESS_TOKEN || '';
@@ -501,6 +518,10 @@ export function loadEnvironmentConfiguration(
     aiFallbackModels,
     aiRoutingStrategy,
     aiRequestTimeoutMilliseconds,
+    ocrEnabled,
+    ocrServiceUrl,
+    ocrTimeoutMilliseconds,
+    ocrFallbackToVision,
     geminiApiKey,
     geminiModel,
     geminiFallbackModels,
@@ -585,6 +606,29 @@ export function validateApplicationConfiguration(
       message: 'WALLET_MCP_ACCESS_TOKEN is not defined in .env file!',
       hint: 'Generate your personal access token at: https://web.budgetbakers.com/settings/mcp-server',
     });
+  }
+
+  // 2b. Optional OCR microservice validation (fail-closed when OCR_ENABLED=true)
+  if (config.ocrEnabled) {
+    if (!config.ocrServiceUrl) {
+      validationErrorList.push({
+        variableName: 'OCR_SERVICE_URL',
+        message: 'OCR_SERVICE_URL is required when OCR_ENABLED=true.',
+        hint: 'Set OCR_SERVICE_URL to your OCR microservice endpoint.',
+      });
+    } else {
+      try {
+        const parsedOcrUrl = new URL(config.ocrServiceUrl);
+        if (parsedOcrUrl.protocol !== 'http:' && parsedOcrUrl.protocol !== 'https:') {
+          throw new Error('Unsupported protocol');
+        }
+      } catch {
+        validationErrorList.push({
+          variableName: 'OCR_SERVICE_URL',
+          message: `Invalid OCR_SERVICE_URL '${config.ocrServiceUrl}'. Expected a valid http:// or https:// URL.`,
+        });
+      }
+    }
   }
 
   // 3. Messenger channels & whitelist authorization validation

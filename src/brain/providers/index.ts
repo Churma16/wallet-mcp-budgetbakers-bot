@@ -1,4 +1,5 @@
 export * from './routingStrategy.js';
+export * from './ocrFirstProvider.js';
 export * from './geminiProvider.js';
 export * from './openAiProvider.js';
 export * from './fallbackProvider.js';

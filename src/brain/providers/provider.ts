@@ -8,6 +8,7 @@ import { FinancialAiProvider } from '../types.js';
 import { GeminiAiProvider } from './geminiProvider.js';
 import { OpenAiCompatibleAiProvider } from './openAiProvider.js';
 import { FallbackAiProvider } from './fallbackProvider.js';
+import { HttpOcrServiceClient, OcrFirstAiProvider } from './ocrFirstProvider.js';
 import { CategoryContextService } from '../category/categoryContext.js';
 
 export * from './geminiProvider.js';
@@ -80,19 +81,37 @@ export function createFinancialAiProvider(
     ? environmentConfig.aiProviders
     : [environmentConfig.aiProvider || 'gemini'];
 
+  let activeProvider: FinancialAiProvider;
+
   if (providerList.length === 1) {
     const singleProviderType = providerList[0];
     applicationLogger.info(`Initializing AI Provider: '${singleProviderType.toUpperCase()}'...`);
-    return createSingleFinancialAiProvider(singleProviderType, environmentConfig, categoryContextService);
+    activeProvider = createSingleFinancialAiProvider(singleProviderType, environmentConfig, categoryContextService);
+  } else {
+    applicationLogger.info(
+      `Initializing Multi-Provider AI Fallback Chain (${providerList.map(item => item.toUpperCase()).join(' -> ')})...`
+    );
+
+    const instantiatedProviders = providerList.map(type =>
+      createSingleFinancialAiProvider(type, environmentConfig, categoryContextService)
+    );
+
+    activeProvider = new FallbackAiProvider(instantiatedProviders);
   }
 
-  applicationLogger.info(
-    `Initializing Multi-Provider AI Fallback Chain (${providerList.map(item => item.toUpperCase()).join(' -> ')})...`
-  );
+  if (environmentConfig.ocrEnabled) {
+    if (!environmentConfig.ocrServiceUrl) {
+      throw new Error('OCR_ENABLED=true requires OCR_SERVICE_URL to be configured.');
+    }
+    applicationLogger.info(
+      `Enabling OCR-First AI Decorator (${environmentConfig.ocrServiceUrl}, fallbackToVision=${environmentConfig.ocrFallbackToVision})...`
+    );
+    return new OcrFirstAiProvider(
+      activeProvider,
+      new HttpOcrServiceClient(environmentConfig.ocrServiceUrl, environmentConfig.ocrTimeoutMilliseconds),
+      environmentConfig.ocrFallbackToVision
+    );
+  }
 
-  const instantiatedProviders = providerList.map(type =>
-    createSingleFinancialAiProvider(type, environmentConfig, categoryContextService)
-  );
-
-  return new FallbackAiProvider(instantiatedProviders);
+  return activeProvider;
 }
