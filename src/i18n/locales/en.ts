@@ -643,8 +643,6 @@ export const englishDictionary: ResponseDictionary = {
 
     aiModelTitle: '<b>🤖 AI Model</b>',
     aiModelInfo: 'Function: Selects the primary LLM model for extracting transactions, receipts, and classifications.',
-    aiModelOptionFlashLite: 'Gemini 3.5 Flash Lite (Fast)',
-    aiModelOptionFlash: 'Gemini 3.8 Flash (Accurate)',
     aiFallbackToggleLabel: (enabled: boolean) => `🛡 Auto-Fallback: ${enabled ? 'ON' : 'OFF'}`,
 
     languageTitle: '<b>🌐 Response Language</b>',

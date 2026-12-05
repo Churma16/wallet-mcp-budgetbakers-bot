@@ -203,8 +203,6 @@ export interface TelegramSettingsDictionary {
 
   aiModelTitle: string;
   aiModelInfo: string;
-  aiModelOptionFlashLite: string;
-  aiModelOptionFlash: string;
   aiFallbackToggleLabel(enabled: boolean): string;
 
   languageTitle: string;
