@@ -11,6 +11,7 @@ import {
 import * as geminiClient from '../src/brain/providers/geminiClient.js';
 import * as openAiClient from '../src/brain/providers/openAiClient.js';
 import { RuntimeSettingsManager } from '../src/config/index.js';
+import { loadEnvironmentConfiguration } from '../src/config/environmentConfig.js';
 
 describe('AI Model Routing Strategy', () => {
   beforeEach(() => {
@@ -128,5 +129,28 @@ describe('AI Model Routing Strategy', () => {
       ['model-1', 'model-2', 'model-3'],
       ['model-2', 'model-3', 'model-1'],
     ]);
+  });
+
+  it('loadEnvironmentConfiguration resolves GEMINI_MODELS single-line pool alias into primary + fallback models', () => {
+    const prevModels = process.env.GEMINI_MODELS;
+    const prevModel = process.env.GEMINI_MODEL;
+    const prevFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+    try {
+      process.env.GEMINI_MODELS =
+        'gemini-4-hydrogen, gemini-3.6-flash, gemma-4-26b-a4b-it, gemini-4-hydrogen';
+      process.env.GEMINI_MODEL = 'ignored-primary';
+      process.env.GEMINI_FALLBACK_MODELS = 'ignored-fallback';
+
+      const cfg = loadEnvironmentConfiguration();
+      expect(cfg.geminiModel).toBe('gemini-4-hydrogen');
+      expect(cfg.geminiFallbackModels).toEqual(['gemini-3.6-flash', 'gemma-4-26b-a4b-it']);
+    } finally {
+      if (prevModels === undefined) delete process.env.GEMINI_MODELS;
+      else process.env.GEMINI_MODELS = prevModels;
+      if (prevModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = prevModel;
+      if (prevFallbacks === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+      else process.env.GEMINI_FALLBACK_MODELS = prevFallbacks;
+    }
   });
 });
