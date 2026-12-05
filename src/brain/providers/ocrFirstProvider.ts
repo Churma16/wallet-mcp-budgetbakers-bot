@@ -15,6 +15,7 @@ import { FINANCIAL_ACTION_TYPES } from '../constants.js';
 import { WalletAccountItem, WalletCategoryItem } from '../../wallet/index.js';
 import { GateEvaluationResult } from '../../email/index.js';
 import { applicationLogger, formatConciseErrorMessage } from '../../lib/logger.js';
+import { getDefaultCurrency } from '../../config/applicationConfig.js';
 import type { BankMutationItem } from '../../core/reconciliation/types.js';
 import { wrapUntrustedPromptText } from '../prompts/promptSecurity.js';
 import { validateReceiptFinancialIntentEnvelope } from './jsonExtraction.js';
@@ -148,9 +149,21 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
         );
       }
 
+      const defaultCurrency = getDefaultCurrency();
+      const normalizedIntent: ExtractedFinancialIntent = Array.isArray(textIntent.records)
+        ? {
+            ...textIntent,
+            records: textIntent.records.map(record =>
+              record && typeof record === 'object' && !Array.isArray(record) && !record.currency
+                ? { ...record, currency: defaultCurrency }
+                : record
+            ),
+          }
+        : textIntent;
+
       const validatedIntent = validateReceiptFinancialIntentEnvelope(
-        textIntent,
-        JSON.stringify(textIntent)
+        normalizedIntent,
+        JSON.stringify(normalizedIntent)
       );
       if (!validatedIntent.records || validatedIntent.records.length === 0) {
         throw new Error('Text pipeline returned CREATE_RECORD with empty records for OCR receipt text.');

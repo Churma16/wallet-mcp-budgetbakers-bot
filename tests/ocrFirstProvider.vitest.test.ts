@@ -80,7 +80,7 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     expect(result.records?.[0].currency).toBe('IDR');
   });
 
-  it('falls back to Vision when text pipeline returns CREATE_RECORD without currency', async () => {
+  it('fills missing currency from getDefaultCurrency() when text pipeline omits currency and preserves explicit currency', async () => {
     const inner = createMockInnerProvider({
       action: 'CREATE_RECORD',
       records: [
@@ -89,6 +89,12 @@ describe('OcrFirstAiProvider (Decorator)', () => {
           amount: -25000,
           note: 'Indomaret',
         } as any,
+        {
+          accountId: '',
+          amount: -10,
+          currency: 'USD',
+          note: 'Cloudflare',
+        },
       ],
     });
     const ocrClient: OcrServiceClient = {
@@ -96,10 +102,12 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     };
     const decorator = new OcrFirstAiProvider(inner, ocrClient, true);
 
-    await decorator.processImageMessage(Buffer.from('fake-img'), 'image/jpeg', '', [], []);
+    const result = await decorator.processImageMessage(Buffer.from('fake-img'), 'image/jpeg', '', [], []);
 
     expect(inner.processTextMessage).toHaveBeenCalledTimes(1);
-    expect(inner.processImageMessage).toHaveBeenCalledTimes(1);
+    expect(inner.processImageMessage).not.toHaveBeenCalled();
+    expect(result.records?.[0].currency).toBe('IDR');
+    expect(result.records?.[1].currency).toBe('USD');
   });
 
   it('falls back to Vision when text pipeline returns GENERAL_REPLY (e.g. unparseable OCR output)', async () => {
