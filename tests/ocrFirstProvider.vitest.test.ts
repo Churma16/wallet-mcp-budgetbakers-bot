@@ -115,6 +115,21 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     expect(inner.processImageMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('falls back to Vision when text pipeline returns non-CREATE_RECORD action (e.g. CHECK_BALANCE)', async () => {
+    const inner = createMockInnerProvider({
+      action: 'CHECK_BALANCE',
+    });
+    const ocrClient: OcrServiceClient = {
+      extractText: vi.fn().mockResolvedValue('SALDO BCA'),
+    };
+    const decorator = new OcrFirstAiProvider(inner, ocrClient, true);
+
+    await decorator.processImageMessage(Buffer.from('fake-img'), 'image/jpeg', 'cek saldo', [], []);
+
+    expect(inner.processTextMessage).toHaveBeenCalledTimes(1);
+    expect(inner.processImageMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('falls back to innerProvider.processImageMessage when OCR fails and fallbackToVision is true', async () => {
     const inner = createMockInnerProvider();
     const ocrClient: OcrServiceClient = {

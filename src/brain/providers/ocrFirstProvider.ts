@@ -113,48 +113,14 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
     referenceInstant?: Date,
     options?: AiProcessingExecutionOptions
   ): Promise<ExtractedFinancialIntent> {
-    let extractedText = '';
+    let stage: 'OCR extraction' | 'Text LLM receipt parsing' = 'OCR extraction';
     try {
-      extractedText = (await this.ocrClient.extractText(imageBuffer, mimeType)).trim();
-    } catch (ocrError) {
-      if (!this.fallbackToVision) {
-        throw ocrError;
-      }
-      applicationLogger.warn(
-        `[OCR-First] OCR extraction failed (${formatConciseErrorMessage(ocrError)}). Falling back to Vision AI provider.`,
-        { scope: 'ai' }
-      );
-      return this.innerProvider.processImageMessage(
-        imageBuffer,
-        mimeType,
-        optionalCaption,
-        availableAccountList,
-        availableCategoryList,
-        referenceInstant,
-        options
-      );
-    }
-
-    if (extractedText.length === 0) {
-      if (!this.fallbackToVision) {
+      const extractedText = (await this.ocrClient.extractText(imageBuffer, mimeType)).trim();
+      if (extractedText.length === 0) {
         throw new Error('OCR service returned empty text and OCR_FALLBACK_TO_VISION is disabled.');
       }
-      applicationLogger.warn(
-        '[OCR-First] OCR returned empty text. Falling back to Vision AI provider.',
-        { scope: 'ai' }
-      );
-      return this.innerProvider.processImageMessage(
-        imageBuffer,
-        mimeType,
-        optionalCaption,
-        availableAccountList,
-        availableCategoryList,
-        referenceInstant,
-        options
-      );
-    }
 
-    try {
+      stage = 'Text LLM receipt parsing';
       applicationLogger.info(
         `[OCR-First] Extracted ${extractedText.length} chars; routing to text pipeline.`,
         { scope: 'ai' }
@@ -168,21 +134,19 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
         options
       );
 
-      if (textIntent.action === 'GENERAL_REPLY') {
-        throw new Error('Text pipeline returned GENERAL_REPLY for OCR receipt text.');
+      if (textIntent.action !== FINANCIAL_ACTION_TYPES.CREATE_RECORD) {
+        throw new Error(
+          `Text pipeline returned non-record action '${textIntent.action}' for OCR receipt text.`
+        );
       }
 
-      if (textIntent.action === FINANCIAL_ACTION_TYPES.CREATE_RECORD) {
-        return validateReceiptFinancialIntentEnvelope(textIntent, JSON.stringify(textIntent));
-      }
-
-      return textIntent;
-    } catch (textPipelineError) {
+      return validateReceiptFinancialIntentEnvelope(textIntent, JSON.stringify(textIntent));
+    } catch (error) {
       if (!this.fallbackToVision) {
-        throw textPipelineError;
+        throw error;
       }
       applicationLogger.warn(
-        `[OCR-First] Text LLM receipt parsing failed (${formatConciseErrorMessage(textPipelineError)}). Falling back to Vision AI provider.`,
+        `[OCR-First] ${stage} failed (${formatConciseErrorMessage(error)}). Falling back to Vision AI provider.`,
         { scope: 'ai' }
       );
       return this.innerProvider.processImageMessage(
