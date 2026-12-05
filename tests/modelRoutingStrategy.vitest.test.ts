@@ -202,5 +202,21 @@ describe('AI Model Routing Strategy', () => {
 
     expect(geminiWithStatements.processStatementImages).toHaveBeenCalledTimes(1);
     expect(mutations).toHaveLength(1);
+
+    // When the statement-capable provider fails with 429, propagate the original 429 error
+    // instead of masking it with a capability error from non-statement providers.
+    const failingGemini = {
+      ...geminiWithStatements,
+      processStatementImages: vi.fn(async () => {
+        throw new Error('429 Too Many Requests');
+      }),
+    };
+    const failingFallback = new FallbackAiProvider(
+      [failingGemini as any, openrouterWithoutStatements as any],
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+    await expect(
+      failingFallback.processStatementImages([Buffer.from('img')], 'image/jpeg', '')
+    ).rejects.toThrow(/429 Too Many Requests/);
   });
 });

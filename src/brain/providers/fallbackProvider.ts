@@ -156,23 +156,19 @@ export class FallbackAiProvider implements FinancialAiProvider {
     mimeType: string,
     optionalCaption: string
   ): Promise<BankMutationItem[]> {
-    const hasStatementProvider = this.orderedProviderList.some(
+    const statementProviders = this.orderedProviderList.filter(
       provider => typeof provider.processStatementImages === 'function'
     );
-    if (!hasStatementProvider) {
+    if (statementProviders.length === 0) {
       return [];
     }
 
     return this.executeWithFallback(
       'processStatementImages',
-      async (currentProvider: FinancialAiProvider) => {
-        if (typeof currentProvider.processStatementImages !== 'function') {
-          throw new Error(
-            `Provider '${currentProvider.providerName}' does not support processStatementImages.`
-          );
-        }
-        return currentProvider.processStatementImages(imageBuffers, mimeType, optionalCaption);
-      }
+      async (currentProvider: FinancialAiProvider) =>
+        currentProvider.processStatementImages!(imageBuffers, mimeType, optionalCaption),
+      undefined,
+      statementProviders
     );
   }
 
@@ -273,10 +269,11 @@ export class FallbackAiProvider implements FinancialAiProvider {
   private async executeWithFallback<T>(
     operationName: string,
     operationHandler: (provider: FinancialAiProvider) => Promise<T>,
-    options?: AiProcessingExecutionOptions
+    options?: AiProcessingExecutionOptions,
+    candidateProviders: readonly FinancialAiProvider[] = this.orderedProviderList
   ): Promise<T> {
     let lastEncounteredError: unknown = null;
-    const providersForAttempt = this.routingStrategy.orderCandidates(this.orderedProviderList);
+    const providersForAttempt = this.routingStrategy.orderCandidates(candidateProviders);
 
     for (let providerIndex = 0; providerIndex < providersForAttempt.length; providerIndex++) {
       const currentProvider = providersForAttempt[providerIndex];
