@@ -3,6 +3,10 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { applicationLogger } from '../lib/logger.js';
 import { digitsOnly } from '../lib/digits.js';
+import {
+  AiModelRoutingStrategy,
+  parseAiModelRoutingStrategy,
+} from '../brain/providers/routingStrategy.js';
 
 const defaultEnvPath = process.env.ENV_FILE || path.join(process.cwd(), '.env');
 if (fs.existsSync(defaultEnvPath)) {
@@ -80,6 +84,7 @@ export interface ApplicationEnvironmentConfiguration {
   aiBaseUrl: string;
   aiModel: string;
   aiFallbackModels: string[];
+  aiRoutingStrategy: AiModelRoutingStrategy;
   aiRequestTimeoutMilliseconds: number;
 
   geminiApiKey: string;
@@ -224,6 +229,7 @@ export const APPLICATION_CONFIG_ENV_KEYS: readonly string[] = [
   'AI_BASE_URL',
   'AI_MODEL',
   'AI_FALLBACK_MODELS',
+  'AI_ROUTING_STRATEGY',
   'AI_TIMEOUT_SECONDS',
   'GEMINI_API_KEY',
   'GEMINI_MODEL',
@@ -339,6 +345,7 @@ export function loadEnvironmentConfiguration(
     .split(',')
     .map(modelItem => modelItem.trim())
     .filter(Boolean);
+  const aiRoutingStrategy = parseAiModelRoutingStrategy(process.env.AI_ROUTING_STRATEGY);
   const aiRequestTimeoutSeconds = Number.parseInt(
     process.env.AI_TIMEOUT_SECONDS || process.env.GEMINI_TIMEOUT_SECONDS || '25',
     10
@@ -492,6 +499,7 @@ export function loadEnvironmentConfiguration(
     aiBaseUrl,
     aiModel,
     aiFallbackModels,
+    aiRoutingStrategy,
     aiRequestTimeoutMilliseconds,
     geminiApiKey,
     geminiModel,

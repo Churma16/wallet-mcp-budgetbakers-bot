@@ -1,0 +1,132 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+  AiModelRoutingStrategy,
+  PriorityFallbackRoutingStrategy,
+  RoundRobinRoutingStrategy,
+  parseAiModelRoutingStrategy,
+  createModelRoutingStrategy,
+  GeminiAiProvider,
+  OpenAiCompatibleAiProvider,
+} from '../src/brain/providers/index.js';
+import * as geminiClient from '../src/brain/providers/geminiClient.js';
+import * as openAiClient from '../src/brain/providers/openAiClient.js';
+import { RuntimeSettingsManager } from '../src/config/index.js';
+
+describe('AI Model Routing Strategy', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(RuntimeSettingsManager, 'getInstance').mockReturnValue({
+      getStoredOverrides: () => ({}),
+    } as any);
+  });
+
+  it('PriorityFallbackRoutingStrategy always preserves candidate order', () => {
+    const strategy = new PriorityFallbackRoutingStrategy();
+    const models = ['model-a', 'model-b', 'model-c'];
+
+    expect(strategy.strategy).toBe(AiModelRoutingStrategy.FALLBACK);
+    expect(strategy.orderCandidates(models)).toEqual(['model-a', 'model-b', 'model-c']);
+    expect(strategy.orderCandidates(models)).toEqual(['model-a', 'model-b', 'model-c']);
+  });
+
+  it('RoundRobinRoutingStrategy rotates starting model and wraps circularly', () => {
+    const strategy = new RoundRobinRoutingStrategy();
+    const models = ['model-a', 'model-b', 'model-c'];
+
+    expect(strategy.strategy).toBe(AiModelRoutingStrategy.ROUND_ROBIN);
+    expect(strategy.orderCandidates(models)).toEqual(['model-a', 'model-b', 'model-c']);
+    expect(strategy.orderCandidates(models)).toEqual(['model-b', 'model-c', 'model-a']);
+    expect(strategy.orderCandidates(models)).toEqual(['model-c', 'model-a', 'model-b']);
+    expect(strategy.orderCandidates(models)).toEqual(['model-a', 'model-b', 'model-c']);
+  });
+
+  it('RoundRobinRoutingStrategy handles empty and single-element model lists', () => {
+    const strategy = new RoundRobinRoutingStrategy();
+
+    expect(strategy.orderCandidates([])).toEqual([]);
+    expect(strategy.orderCandidates(['only-model'])).toEqual(['only-model']);
+    expect(strategy.orderCandidates(['only-model'])).toEqual(['only-model']);
+  });
+
+  it('parseAiModelRoutingStrategy parses valid values and defaults unknown values to fallback', () => {
+    expect(parseAiModelRoutingStrategy(undefined)).toBe(AiModelRoutingStrategy.FALLBACK);
+    expect(parseAiModelRoutingStrategy('')).toBe(AiModelRoutingStrategy.FALLBACK);
+    expect(parseAiModelRoutingStrategy('fallback')).toBe(AiModelRoutingStrategy.FALLBACK);
+    expect(parseAiModelRoutingStrategy('round-robin')).toBe(AiModelRoutingStrategy.ROUND_ROBIN);
+    expect(parseAiModelRoutingStrategy('  ROUND-ROBIN  ')).toBe(AiModelRoutingStrategy.ROUND_ROBIN);
+    expect(parseAiModelRoutingStrategy('random-unknown')).toBe(AiModelRoutingStrategy.FALLBACK);
+  });
+
+  it('createModelRoutingStrategy returns matching strategy implementation', () => {
+    expect(createModelRoutingStrategy(AiModelRoutingStrategy.FALLBACK)).toBeInstanceOf(
+      PriorityFallbackRoutingStrategy
+    );
+    expect(createModelRoutingStrategy(AiModelRoutingStrategy.ROUND_ROBIN)).toBeInstanceOf(
+      RoundRobinRoutingStrategy
+    );
+  });
+
+  it('GeminiAiProvider rotates candidate models per request in round-robin mode without advancing on getPrimaryModel()', async () => {
+    const seenCandidateOrders: string[][] = [];
+    vi.spyOn(geminiClient, 'executeGeminiGenerationWithFallback').mockImplementation(async options => {
+      seenCandidateOrders.push([...options.candidateModelList]);
+      return {
+        responseText: JSON.stringify({ action: 'clarification', message: 'ok' }),
+      };
+    });
+
+    const provider = new GeminiAiProvider(
+      'fake-key',
+      'gemini-a',
+      ['gemini-b', 'gemini-c'],
+      10000,
+      undefined,
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+
+    // Read-only getter must not advance the round-robin cursor
+    expect(provider.getPrimaryModel()).toBe('gemini-a');
+    expect(provider.getPrimaryModel()).toBe('gemini-a');
+
+    await provider.processTextMessage('kopi 20k', [], []);
+    await provider.processTextMessage('makan 30k', [], []);
+    await provider.processTextMessage('parkir 5k', [], []);
+
+    expect(seenCandidateOrders).toEqual([
+      ['gemini-a', 'gemini-b', 'gemini-c'],
+      ['gemini-b', 'gemini-c', 'gemini-a'],
+      ['gemini-c', 'gemini-a', 'gemini-b'],
+    ]);
+  });
+
+  it('OpenAiCompatibleAiProvider rotates candidate models per request in round-robin mode', async () => {
+    const seenCandidateOrders: string[][] = [];
+    vi.spyOn(openAiClient, 'executeChatCompletionWithFallback').mockImplementation(
+      async (_client, candidateModelList) => {
+        seenCandidateOrders.push([...candidateModelList]);
+        return {
+          responseText: JSON.stringify({ action: 'clarification', message: 'ok' }),
+        };
+      }
+    );
+
+    const provider = new OpenAiCompatibleAiProvider({
+      providerName: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'fake-key',
+      primaryModelName: 'model-1',
+      fallbackModelList: ['model-2', 'model-3'],
+      routingStrategy: AiModelRoutingStrategy.ROUND_ROBIN,
+    });
+
+    expect(provider.getPrimaryModel()).toBe('model-1');
+
+    await provider.processTextMessage('kopi 20k', [], []);
+    await provider.processTextMessage('makan 30k', [], []);
+
+    expect(seenCandidateOrders).toEqual([
+      ['model-1', 'model-2', 'model-3'],
+      ['model-2', 'model-3', 'model-1'],
+    ]);
+  });
+});

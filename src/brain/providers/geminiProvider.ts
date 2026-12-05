@@ -34,6 +34,11 @@ import {
   parseCategoryClassificationResponse,
 } from './jsonExtraction.js';
 import { executeGeminiGenerationWithFallback } from './geminiClient.js';
+import {
+  AiModelRoutingStrategy,
+  ModelRoutingStrategy,
+  createModelRoutingStrategy,
+} from './routingStrategy.js';
 import { RuntimeSettingsManager } from '../../config/index.js';
 import {
   buildStatementSystemInstruction,
@@ -59,17 +64,20 @@ export class GeminiAiProvider implements FinancialAiProvider {
   private readonly googleGenAiClient: GoogleGenAI;
   private readonly candidateModelList: string[];
   private readonly systemInstructionCache: SystemInstructionCache;
+  private readonly routingStrategy: ModelRoutingStrategy;
 
   constructor(
     apiKey: string,
     primaryModelName: string = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     fallbackModelList: string[] = ['gemini-3.6-flash', 'gemini-3.8-flash'],
     private readonly requestTimeoutMilliseconds: number = 20000,
-    private readonly categoryContextService?: CategoryContextService
+    private readonly categoryContextService?: CategoryContextService,
+    routingStrategy: AiModelRoutingStrategy | ModelRoutingStrategy = AiModelRoutingStrategy.FALLBACK
   ) {
     this.googleGenAiClient = new GoogleGenAI({ apiKey });
     this.candidateModelList = Array.from(new Set([primaryModelName, ...fallbackModelList]));
     this.systemInstructionCache = new SystemInstructionCache(categoryContextService);
+    this.routingStrategy = createModelRoutingStrategy(routingStrategy);
   }
 
   public getSystemInstruction(
@@ -123,7 +131,7 @@ export class GeminiAiProvider implements FinancialAiProvider {
   }) {
     return executeGeminiGenerationWithFallback({
       googleGenAiClient: this.googleGenAiClient,
-      candidateModelList: this.getEffectiveCandidateModels(),
+      candidateModelList: this.routingStrategy.orderCandidates(this.getEffectiveCandidateModels()),
       requestTimeoutMilliseconds: this.getEffectiveTimeoutMs(),
       contents: options.contents,
       systemInstruction: options.systemInstruction,
