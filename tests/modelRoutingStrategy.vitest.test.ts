@@ -7,6 +7,7 @@ import {
   createModelRoutingStrategy,
   GeminiAiProvider,
   OpenAiCompatibleAiProvider,
+  FallbackAiProvider,
 } from '../src/brain/providers/index.js';
 import * as geminiClient from '../src/brain/providers/geminiClient.js';
 import * as openAiClient from '../src/brain/providers/openAiClient.js';
@@ -129,6 +130,95 @@ describe('AI Model Routing Strategy', () => {
       ['model-1', 'model-2', 'model-3'],
       ['model-2', 'model-3', 'model-1'],
     ]);
+  });
+
+  it('FallbackAiProvider rotates providers across requests in round-robin mode and falls back circularly on error', async () => {
+    const callSequence: string[] = [];
+    const makeProvider = (name: string, shouldFail = false) => ({
+      providerName: name,
+      getPrimaryModel: () => `${name}-model`,
+      processTextMessage: vi.fn(async () => {
+        callSequence.push(name);
+        if (shouldFail) {
+          throw new Error('429 Too Many Requests');
+        }
+        return { action: 'clarification', message: `from-${name}` } as any;
+      }),
+      processImageMessage: vi.fn(),
+      processEmailTransactionMessage: vi.fn(),
+    });
+
+    const gemini = makeProvider('gemini', false);
+    const openrouter = makeProvider('openrouter', true);
+    const groq = makeProvider('groq', false);
+
+    const fallbackProvider = new FallbackAiProvider(
+      [gemini as any, openrouter as any, groq as any],
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+
+    // Read-only getter must not advance cursor
+    expect(fallbackProvider.getPrimaryModel()).toBe('gemini-model');
+
+    // Request 1: starts at gemini -> succeeds
+    const r1 = await fallbackProvider.processTextMessage('kopi 15k', [], []);
+    expect((r1 as any).message).toBe('from-gemini');
+
+    // Request 2: starts at openrouter -> fails 429 -> circularly falls back to groq
+    const r2 = await fallbackProvider.processTextMessage('makan 30k', [], []);
+    expect((r2 as any).message).toBe('from-groq');
+
+    // Request 3: starts at groq -> succeeds
+    const r3 = await fallbackProvider.processTextMessage('parkir 5k', [], []);
+    expect((r3 as any).message).toBe('from-groq');
+
+    expect(callSequence).toEqual(['gemini', 'openrouter', 'groq', 'groq']);
+  });
+
+  it('FallbackAiProvider.processStatementImages fails over when round-robin picks a provider without processStatementImages', async () => {
+    const openrouterWithoutStatements = {
+      providerName: 'openrouter',
+      processTextMessage: vi.fn(),
+      processImageMessage: vi.fn(),
+      processEmailTransactionMessage: vi.fn(),
+    };
+    const geminiWithStatements = {
+      providerName: 'gemini',
+      processTextMessage: vi.fn(),
+      processImageMessage: vi.fn(),
+      processEmailTransactionMessage: vi.fn(),
+      processStatementImages: vi.fn(async () => [{ amount: -10000, description: 'QRIS' } as any]),
+    };
+
+    const fallbackProvider = new FallbackAiProvider(
+      [openrouterWithoutStatements as any, geminiWithStatements as any],
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+
+    const mutations = await fallbackProvider.processStatementImages(
+      [Buffer.from('img')],
+      'image/jpeg',
+      ''
+    );
+
+    expect(geminiWithStatements.processStatementImages).toHaveBeenCalledTimes(1);
+    expect(mutations).toHaveLength(1);
+
+    // When the statement-capable provider fails with 429, propagate the original 429 error
+    // instead of masking it with a capability error from non-statement providers.
+    const failingGemini = {
+      ...geminiWithStatements,
+      processStatementImages: vi.fn(async () => {
+        throw new Error('429 Too Many Requests');
+      }),
+    };
+    const failingFallback = new FallbackAiProvider(
+      [failingGemini as any, openrouterWithoutStatements as any],
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+    await expect(
+      failingFallback.processStatementImages([Buffer.from('img')], 'image/jpeg', '')
+    ).rejects.toThrow(/429 Too Many Requests/);
   });
 
   it('loadEnvironmentConfiguration resolves GEMINI_MODELS single-line pool alias into primary + fallback models', () => {
