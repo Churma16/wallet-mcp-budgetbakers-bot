@@ -33,7 +33,8 @@ export function createSingleFinancialAiProvider(
       environmentConfig.geminiModel,
       environmentConfig.geminiFallbackModels,
       environmentConfig.geminiRequestTimeoutMilliseconds,
-      categoryContextService
+      categoryContextService,
+      environmentConfig.aiRoutingStrategy
     );
   }
 
@@ -62,6 +63,7 @@ export function createSingleFinancialAiProvider(
     fallbackModelList: environmentConfig.aiFallbackModels,
     requestTimeoutMilliseconds: environmentConfig.aiRequestTimeoutMilliseconds,
     categoryContextService,
+    routingStrategy: environmentConfig.aiRoutingStrategy,
   });
 }
 

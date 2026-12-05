@@ -40,6 +40,10 @@ import {
   createOpenAiHttpClient,
   executeChatCompletionWithFallback,
 } from './openAiClient.js';
+import {
+  ModelRoutingStrategy,
+  createModelRoutingStrategy,
+} from './routingStrategy.js';
 import { RuntimeSettingsManager } from '../../config/index.js';
 
 export type { OpenAiCompatibleProviderConfiguration };
@@ -62,12 +66,14 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
   private readonly requestTimeoutMilliseconds: number;
   private readonly categoryContextService?: CategoryContextService;
   private readonly systemInstructionCache: SystemInstructionCache;
+  private readonly routingStrategy: ModelRoutingStrategy;
 
   constructor(configuration: OpenAiCompatibleProviderConfiguration) {
     this.providerName = configuration.providerName || 'openai-compatible';
     this.requestTimeoutMilliseconds = configuration.requestTimeoutMilliseconds || 25000;
     this.categoryContextService = configuration.categoryContextService;
     this.systemInstructionCache = new SystemInstructionCache(configuration.categoryContextService);
+    this.routingStrategy = createModelRoutingStrategy(configuration.routingStrategy);
     this.candidateModelList = Array.from(
       new Set([configuration.primaryModelName, ...(configuration.fallbackModelList || [])])
     );
@@ -112,7 +118,7 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
   ) {
     return executeChatCompletionWithFallback(
       this.httpClient,
-      this.getEffectiveCandidateModels(),
+      this.routingStrategy.orderCandidates(this.getEffectiveCandidateModels()),
       this.providerName,
       this.getEffectiveTimeoutMs(),
       messages,

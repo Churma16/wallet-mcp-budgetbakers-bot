@@ -4,6 +4,7 @@ import { ModelFallbackProgressCallback, TokenUsageStatistics } from '../types.js
 import { applicationLogger, formatConciseErrorMessage } from '../../lib/logger.js';
 import { isRecoverableModelExecutionError } from './providerWorkflow.js';
 import { PrometheusMetricsRegistry, AiTraceBuffer, extractDecisionSummary } from '../../observability/index.js';
+import type { AiModelRoutingStrategy, ModelRoutingStrategy } from './routingStrategy.js';
 
 export interface OpenAiCompatibleProviderConfiguration {
   providerName?: string;
@@ -13,6 +14,7 @@ export interface OpenAiCompatibleProviderConfiguration {
   fallbackModelList?: string[];
   requestTimeoutMilliseconds?: number;
   categoryContextService?: CategoryContextService;
+  routingStrategy?: AiModelRoutingStrategy | ModelRoutingStrategy;
 }
 
 export interface ChatCompletionResponsePayload {
