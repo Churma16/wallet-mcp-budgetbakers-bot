@@ -1,0 +1,223 @@
+import axios from 'axios';
+import {
+  AccountClarificationProposal,
+  AccountClarificationQuestionContext,
+  AiProcessingExecutionOptions,
+  CategoryClassificationProposal,
+  DateEditInterpretationProposal,
+  ExtractedEmailTransactionData,
+  ExtractedFinancialIntent,
+  FinancialAiProvider,
+  TokenUsageStatistics,
+  UnifiedClarificationCandidate,
+} from '../types.js';
+import { WalletAccountItem, WalletCategoryItem } from '../../wallet/index.js';
+import { GateEvaluationResult } from '../../email/index.js';
+import { applicationLogger, formatConciseErrorMessage } from '../../lib/logger.js';
+import type { BankMutationItem } from '../../core/reconciliation/types.js';
+import { trimTrailingSlashes } from './openAiClient.js';
+
+export interface OcrServiceClient {
+  extractText(imageBuffer: Buffer, mimeType: string): Promise<string>;
+}
+
+/**
+ * HTTP client for the external RapidOCR microservice (POST /ocr).
+ */
+export class HttpOcrServiceClient implements OcrServiceClient {
+  private readonly endpointUrl: string;
+
+  constructor(
+    baseUrl: string,
+    private readonly timeoutMilliseconds: number = 15000
+  ) {
+    this.endpointUrl = `${trimTrailingSlashes(baseUrl)}/ocr`;
+  }
+
+  public async extractText(imageBuffer: Buffer, mimeType: string): Promise<string> {
+    const formData = new FormData();
+    const extension = mimeType.includes('png') ? 'png' : 'jpg';
+    const blob = new Blob([new Uint8Array(imageBuffer)], { type: mimeType || 'image/jpeg' });
+    formData.append('file', blob, `receipt.${extension}`);
+
+    const response = await axios.post<{ text?: unknown }>(this.endpointUrl, formData, {
+      timeout: this.timeoutMilliseconds,
+    });
+
+    return typeof response.data?.text === 'string' ? response.data.text.trim() : '';
+  }
+}
+
+export function buildOcrTextPrompt(ocrText: string, optionalCaption?: string): string {
+  const trimmedCaption = (optionalCaption || '').trim();
+  const captionBlock = trimmedCaption ? `User caption: ${trimmedCaption}\n\n` : '';
+  return `${captionBlock}Receipt / Transaction Image OCR Text:\n${ocrText}`;
+}
+
+/**
+ * Decorator that extracts text via an OCR service before delegating to the inner provider's
+ * text pipeline (allowing non-vision text models and round-robin routing to process receipts).
+ */
+export class OcrFirstAiProvider implements FinancialAiProvider {
+  public readonly providerName: string;
+
+  constructor(
+    private readonly innerProvider: FinancialAiProvider,
+    private readonly ocrClient: OcrServiceClient,
+    private readonly fallbackToVision: boolean = true
+  ) {
+    this.providerName = innerProvider.providerName;
+  }
+
+  public getPrimaryModel(): string {
+    if (typeof this.innerProvider.getPrimaryModel === 'function') {
+      return this.innerProvider.getPrimaryModel();
+    }
+    return this.innerProvider.providerName;
+  }
+
+  public processTextMessage(
+    userMessageText: string,
+    availableAccountList: WalletAccountItem[],
+    availableCategoryList: WalletCategoryItem[],
+    referenceInstant?: Date,
+    options?: AiProcessingExecutionOptions
+  ): Promise<ExtractedFinancialIntent> {
+    return this.innerProvider.processTextMessage(
+      userMessageText,
+      availableAccountList,
+      availableCategoryList,
+      referenceInstant,
+      options
+    );
+  }
+
+  public async processImageMessage(
+    imageBuffer: Buffer,
+    mimeType: string,
+    optionalCaption: string,
+    availableAccountList: WalletAccountItem[],
+    availableCategoryList: WalletCategoryItem[],
+    referenceInstant?: Date,
+    options?: AiProcessingExecutionOptions
+  ): Promise<ExtractedFinancialIntent> {
+    try {
+      const extractedText = (await this.ocrClient.extractText(imageBuffer, mimeType)).trim();
+      if (extractedText.length > 0) {
+        applicationLogger.info(
+          `[OCR-First] Extracted ${extractedText.length} chars; routing to text pipeline.`,
+          { scope: 'ai' }
+        );
+        const promptText = buildOcrTextPrompt(extractedText, optionalCaption);
+        return await this.innerProvider.processTextMessage(
+          promptText,
+          availableAccountList,
+          availableCategoryList,
+          referenceInstant,
+          options
+        );
+      }
+
+      if (!this.fallbackToVision) {
+        throw new Error('OCR service returned empty text and OCR_FALLBACK_TO_VISION is disabled.');
+      }
+
+      applicationLogger.warn(
+        '[OCR-First] OCR returned empty text. Falling back to Vision AI provider.',
+        { scope: 'ai' }
+      );
+    } catch (error) {
+      if (!this.fallbackToVision) {
+        throw error;
+      }
+
+      applicationLogger.warn(
+        `[OCR-First] OCR extraction failed (${formatConciseErrorMessage(error)}). Falling back to Vision AI provider.`,
+        { scope: 'ai' }
+      );
+    }
+
+    return this.innerProvider.processImageMessage(
+      imageBuffer,
+      mimeType,
+      optionalCaption,
+      availableAccountList,
+      availableCategoryList,
+      referenceInstant,
+      options
+    );
+  }
+
+  public processEmailTransactionMessage(
+    gateResult: GateEvaluationResult,
+    emailSubject: string,
+    emailSender: string,
+    emailBodyText: string,
+    emailDate: Date,
+    availableAccountList: WalletAccountItem[],
+    availableCategoryList: WalletCategoryItem[]
+  ): Promise<ExtractedEmailTransactionData> {
+    return this.innerProvider.processEmailTransactionMessage(
+      gateResult,
+      emailSubject,
+      emailSender,
+      emailBodyText,
+      emailDate,
+      availableAccountList,
+      availableCategoryList
+    );
+  }
+
+  public generateAccountClarificationQuestion(
+    context: AccountClarificationQuestionContext
+  ): Promise<{ question: string; tokenUsage?: TokenUsageStatistics }> {
+    if (typeof this.innerProvider.generateAccountClarificationQuestion !== 'function') {
+      throw new Error('Inner provider does not implement generateAccountClarificationQuestion.');
+    }
+    return this.innerProvider.generateAccountClarificationQuestion(context);
+  }
+
+  public interpretAccountClarificationReply(
+    userReplyText: string,
+    candidates: UnifiedClarificationCandidate[],
+    context?: Partial<AccountClarificationQuestionContext>
+  ): Promise<AccountClarificationProposal> {
+    if (typeof this.innerProvider.interpretAccountClarificationReply !== 'function') {
+      throw new Error('Inner provider does not implement interpretAccountClarificationReply.');
+    }
+    return this.innerProvider.interpretAccountClarificationReply(userReplyText, candidates, context);
+  }
+
+  public classifyCategory(
+    text: string,
+    availableCategoryList: WalletCategoryItem[]
+  ): Promise<CategoryClassificationProposal> {
+    if (typeof this.innerProvider.classifyCategory !== 'function') {
+      throw new Error('Inner provider does not implement classifyCategory.');
+    }
+    return this.innerProvider.classifyCategory(text, availableCategoryList);
+  }
+
+  public interpretRecordDateEdit(
+    inputHint: string,
+    existingDateIso: string,
+    referenceDate?: Date,
+    timezone?: string
+  ): Promise<DateEditInterpretationProposal | null> {
+    if (typeof this.innerProvider.interpretRecordDateEdit !== 'function') {
+      return Promise.resolve(null);
+    }
+    return this.innerProvider.interpretRecordDateEdit(inputHint, existingDateIso, referenceDate, timezone);
+  }
+
+  public processStatementImages(
+    imageBuffers: Buffer[],
+    mimeType: string,
+    optionalCaption: string
+  ): Promise<BankMutationItem[]> {
+    if (typeof this.innerProvider.processStatementImages !== 'function') {
+      return Promise.resolve([]);
+    }
+    return this.innerProvider.processStatementImages(imageBuffers, mimeType, optionalCaption);
+  }
+}

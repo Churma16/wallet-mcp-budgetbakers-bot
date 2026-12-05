@@ -87,6 +87,11 @@ export interface ApplicationEnvironmentConfiguration {
   aiRoutingStrategy: AiModelRoutingStrategy;
   aiRequestTimeoutMilliseconds: number;
 
+  ocrEnabled: boolean;
+  ocrServiceUrl: string;
+  ocrTimeoutMilliseconds: number;
+  ocrFallbackToVision: boolean;
+
   geminiApiKey: string;
   geminiModel: string;
   geminiFallbackModels: string[];
@@ -231,6 +236,10 @@ export const APPLICATION_CONFIG_ENV_KEYS: readonly string[] = [
   'AI_FALLBACK_MODELS',
   'AI_ROUTING_STRATEGY',
   'AI_TIMEOUT_SECONDS',
+  'OCR_ENABLED',
+  'OCR_SERVICE_URL',
+  'OCR_TIMEOUT_MS',
+  'OCR_FALLBACK_TO_VISION',
   'GEMINI_API_KEY',
   'GEMINI_MODEL',
   'GEMINI_FALLBACK_MODELS',
@@ -351,6 +360,14 @@ export function loadEnvironmentConfiguration(
     10
   ) || 25;
   const aiRequestTimeoutMilliseconds = aiRequestTimeoutSeconds * 1000;
+
+  const ocrEnabled = process.env.OCR_ENABLED === 'true';
+  const ocrServiceUrl = (process.env.OCR_SERVICE_URL || 'http://rapidocr:8000').trim();
+  const ocrTimeoutMilliseconds = Math.max(
+    1000,
+    Number.parseInt(process.env.OCR_TIMEOUT_MS || '15000', 10) || 15000
+  );
+  const ocrFallbackToVision = process.env.OCR_FALLBACK_TO_VISION !== 'false';
 
   const walletMcpBaseUrl = process.env.WALLET_MCP_BASE_URL || 'https://mcp.wallet.budgetbakers.com';
   const walletMcpAccessToken = process.env.WALLET_MCP_ACCESS_TOKEN || '';
@@ -501,6 +518,10 @@ export function loadEnvironmentConfiguration(
     aiFallbackModels,
     aiRoutingStrategy,
     aiRequestTimeoutMilliseconds,
+    ocrEnabled,
+    ocrServiceUrl,
+    ocrTimeoutMilliseconds,
+    ocrFallbackToVision,
     geminiApiKey,
     geminiModel,
     geminiFallbackModels,
