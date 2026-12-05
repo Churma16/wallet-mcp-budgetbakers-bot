@@ -113,7 +113,8 @@ export function extractAndParseJsonObject<T>(rawResponseText: string): T {
  */
 export function validateReceiptFinancialIntentEnvelope(
   rawParsedObject: unknown,
-  rawResponseContent?: string
+  rawResponseContent?: string,
+  options?: { fallbackCurrency?: string }
 ): ExtractedFinancialIntent {
   if (!rawParsedObject || typeof rawParsedObject !== 'object' || Array.isArray(rawParsedObject)) {
     throw new AiResponseParseError(
@@ -195,6 +196,13 @@ export function validateReceiptFinancialIntentEnvelope(
         const parsedFinancialResult = parseFinancialAmount(rawAmount);
         if (parsedFinancialResult?.explicitCurrencyHint) {
           resolvedCurrency = parsedFinancialResult.explicitCurrencyHint.trim().toUpperCase();
+        }
+      }
+
+      if (!resolvedCurrency && options?.fallbackCurrency) {
+        const trimmedFallback = options.fallbackCurrency.trim().toUpperCase();
+        if (/^[A-Za-z]{3}$/.test(trimmedFallback)) {
+          resolvedCurrency = trimmedFallback;
         }
       }
 
