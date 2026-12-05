@@ -608,6 +608,29 @@ export function validateApplicationConfiguration(
     });
   }
 
+  // 2b. Optional OCR microservice validation (fail-closed when OCR_ENABLED=true)
+  if (config.ocrEnabled) {
+    if (!config.ocrServiceUrl) {
+      validationErrorList.push({
+        variableName: 'OCR_SERVICE_URL',
+        message: 'OCR_SERVICE_URL is required when OCR_ENABLED=true.',
+        hint: 'Set OCR_SERVICE_URL to your OCR microservice endpoint.',
+      });
+    } else {
+      try {
+        const parsedOcrUrl = new URL(config.ocrServiceUrl);
+        if (parsedOcrUrl.protocol !== 'http:' && parsedOcrUrl.protocol !== 'https:') {
+          throw new Error('Unsupported protocol');
+        }
+      } catch {
+        validationErrorList.push({
+          variableName: 'OCR_SERVICE_URL',
+          message: `Invalid OCR_SERVICE_URL '${config.ocrServiceUrl}'. Expected a valid http:// or https:// URL.`,
+        });
+      }
+    }
+  }
+
   // 3. Messenger channels & whitelist authorization validation
   if (config.enabledMessengerChannels.length === 0) {
     validationErrorList.push({

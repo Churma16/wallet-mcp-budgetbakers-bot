@@ -34,7 +34,11 @@ export class HttpOcrServiceClient implements OcrServiceClient {
     baseUrl: string,
     private readonly timeoutMilliseconds: number = 15000
   ) {
-    this.endpointUrl = `${trimTrailingSlashes(baseUrl)}/ocr`;
+    const normalized = trimTrailingSlashes(baseUrl.trim());
+    if (!normalized) {
+      throw new Error('OCR_SERVICE_URL must be a non-empty URL.');
+    }
+    this.endpointUrl = `${normalized}/ocr`;
   }
 
   public async extractText(imageBuffer: Buffer, mimeType: string): Promise<string> {

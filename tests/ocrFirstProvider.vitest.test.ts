@@ -8,7 +8,10 @@ import {
   createFinancialAiProvider,
 } from '../src/brain/providers/index.js';
 import { FinancialAiProvider, ExtractedFinancialIntent } from '../src/brain/types.js';
-import { loadEnvironmentConfiguration } from '../src/config/environmentConfig.js';
+import {
+  loadEnvironmentConfiguration,
+  validateApplicationConfiguration,
+} from '../src/config/environmentConfig.js';
 
 function createMockInnerProvider(
   textIntentOverride?: ExtractedFinancialIntent
@@ -248,23 +251,51 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     );
   });
 
-  it('createFinancialAiProvider wraps with OcrFirstAiProvider only when ocrEnabled and ocrServiceUrl are set', () => {
+  it('createFinancialAiProvider fails closed when ocrEnabled is true without ocrServiceUrl, and validateApplicationConfiguration reports error', () => {
     const baseConfig = loadEnvironmentConfiguration();
 
     const defaultProvider = createFinancialAiProvider({
       ...baseConfig,
       aiProviders: ['gemini'],
       ocrEnabled: false,
+      ocrServiceUrl: '',
     });
     expect(defaultProvider).not.toBeInstanceOf(OcrFirstAiProvider);
 
-    const missingUrlProvider = createFinancialAiProvider({
+    expect(() =>
+      createFinancialAiProvider({
+        ...baseConfig,
+        aiProviders: ['gemini'],
+        ocrEnabled: true,
+        ocrServiceUrl: '',
+      })
+    ).toThrow(/OCR_ENABLED=true requires OCR_SERVICE_URL/);
+
+    expect(() => new HttpOcrServiceClient('   ', 5000)).toThrow(
+      /OCR_SERVICE_URL must be a non-empty URL/
+    );
+
+    const missingUrlValidation = validateApplicationConfiguration({
       ...baseConfig,
-      aiProviders: ['gemini'],
+      geminiApiKey: 'test-key',
+      walletMcpAccessToken: 'test-token',
+      enabledMessengerChannels: ['console'],
       ocrEnabled: true,
       ocrServiceUrl: '',
     });
-    expect(missingUrlProvider).not.toBeInstanceOf(OcrFirstAiProvider);
+    expect(missingUrlValidation.isValid).toBe(false);
+    expect(missingUrlValidation.errors.some(e => e.variableName === 'OCR_SERVICE_URL')).toBe(true);
+
+    const invalidUrlValidation = validateApplicationConfiguration({
+      ...baseConfig,
+      geminiApiKey: 'test-key',
+      walletMcpAccessToken: 'test-token',
+      enabledMessengerChannels: ['console'],
+      ocrEnabled: true,
+      ocrServiceUrl: 'ftp://invalid-ocr-url',
+    });
+    expect(invalidUrlValidation.isValid).toBe(false);
+    expect(invalidUrlValidation.errors.some(e => e.variableName === 'OCR_SERVICE_URL')).toBe(true);
 
     const ocrProvider = createFinancialAiProvider({
       ...baseConfig,
