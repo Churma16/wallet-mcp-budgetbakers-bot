@@ -7,7 +7,7 @@ export enum AiModelRoutingStrategy {
 
 export interface ModelRoutingStrategy {
   readonly strategy: AiModelRoutingStrategy;
-  orderCandidates(models: readonly string[]): string[];
+  orderCandidates<T>(candidates: readonly T[]): T[];
 }
 
 /**
@@ -16,27 +16,27 @@ export interface ModelRoutingStrategy {
 export class PriorityFallbackRoutingStrategy implements ModelRoutingStrategy {
   public readonly strategy = AiModelRoutingStrategy.FALLBACK;
 
-  public orderCandidates(models: readonly string[]): string[] {
-    return [...models];
+  public orderCandidates<T>(candidates: readonly T[]): T[] {
+    return [...candidates];
   }
 }
 
 /**
- * Rotates the starting candidate model on each call while keeping circular fallback order.
+ * Rotates the starting candidate on each call while keeping circular fallback order.
  */
 export class RoundRobinRoutingStrategy implements ModelRoutingStrategy {
   public readonly strategy = AiModelRoutingStrategy.ROUND_ROBIN;
   private nextIndex = 0;
 
-  public orderCandidates(models: readonly string[]): string[] {
-    if (models.length <= 1) {
-      return [...models];
+  public orderCandidates<T>(candidates: readonly T[]): T[] {
+    if (candidates.length <= 1) {
+      return [...candidates];
     }
 
-    const startIndex = this.nextIndex % models.length;
-    this.nextIndex = (startIndex + 1) % models.length;
+    const startIndex = this.nextIndex % candidates.length;
+    this.nextIndex = (startIndex + 1) % candidates.length;
 
-    return [...models.slice(startIndex), ...models.slice(0, startIndex)];
+    return [...candidates.slice(startIndex), ...candidates.slice(0, startIndex)];
   }
 }
 

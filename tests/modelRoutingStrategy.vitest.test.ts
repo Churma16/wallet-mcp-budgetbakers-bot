@@ -7,6 +7,7 @@ import {
   createModelRoutingStrategy,
   GeminiAiProvider,
   OpenAiCompatibleAiProvider,
+  FallbackAiProvider,
 } from '../src/brain/providers/index.js';
 import * as geminiClient from '../src/brain/providers/geminiClient.js';
 import * as openAiClient from '../src/brain/providers/openAiClient.js';
@@ -128,5 +129,48 @@ describe('AI Model Routing Strategy', () => {
       ['model-1', 'model-2', 'model-3'],
       ['model-2', 'model-3', 'model-1'],
     ]);
+  });
+
+  it('FallbackAiProvider rotates providers across requests in round-robin mode and falls back circularly on error', async () => {
+    const callSequence: string[] = [];
+    const makeProvider = (name: string, shouldFail = false) => ({
+      providerName: name,
+      getPrimaryModel: () => `${name}-model`,
+      processTextMessage: vi.fn(async () => {
+        callSequence.push(name);
+        if (shouldFail) {
+          throw new Error('429 Too Many Requests');
+        }
+        return { action: 'clarification', message: `from-${name}` } as any;
+      }),
+      processImageMessage: vi.fn(),
+      processEmailTransactionMessage: vi.fn(),
+    });
+
+    const gemini = makeProvider('gemini', false);
+    const openrouter = makeProvider('openrouter', true);
+    const groq = makeProvider('groq', false);
+
+    const fallbackProvider = new FallbackAiProvider(
+      [gemini as any, openrouter as any, groq as any],
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+
+    // Read-only getter must not advance cursor
+    expect(fallbackProvider.getPrimaryModel()).toBe('gemini-model');
+
+    // Request 1: starts at gemini -> succeeds
+    const r1 = await fallbackProvider.processTextMessage('kopi 15k', [], []);
+    expect((r1 as any).message).toBe('from-gemini');
+
+    // Request 2: starts at openrouter -> fails 429 -> circularly falls back to groq
+    const r2 = await fallbackProvider.processTextMessage('makan 30k', [], []);
+    expect((r2 as any).message).toBe('from-groq');
+
+    // Request 3: starts at groq -> succeeds
+    const r3 = await fallbackProvider.processTextMessage('parkir 5k', [], []);
+    expect((r3 as any).message).toBe('from-groq');
+
+    expect(callSequence).toEqual(['gemini', 'openrouter', 'groq', 'groq']);
   });
 });

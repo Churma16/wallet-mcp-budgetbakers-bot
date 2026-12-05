@@ -89,14 +89,14 @@ export function createFinancialAiProvider(
     activeProvider = createSingleFinancialAiProvider(singleProviderType, environmentConfig, categoryContextService);
   } else {
     applicationLogger.info(
-      `Initializing Multi-Provider AI Fallback Chain (${providerList.map(item => item.toUpperCase()).join(' -> ')})...`
+      `Initializing Multi-Provider AI Chain (${providerList.map(item => item.toUpperCase()).join(' -> ')}, strategy=${environmentConfig.aiRoutingStrategy || 'fallback'})...`
     );
 
     const instantiatedProviders = providerList.map(type =>
       createSingleFinancialAiProvider(type, environmentConfig, categoryContextService)
     );
 
-    activeProvider = new FallbackAiProvider(instantiatedProviders);
+    activeProvider = new FallbackAiProvider(instantiatedProviders, environmentConfig.aiRoutingStrategy);
   }
 
   if (environmentConfig.ocrEnabled) {

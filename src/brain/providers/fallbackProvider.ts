@@ -16,6 +16,11 @@ import { applicationLogger, formatConciseErrorMessage } from '../../lib/logger.j
 import { isAiResponseParseError } from './jsonExtraction.js';
 import { PrometheusMetricsRegistry } from '../../observability/index.js';
 import type { BankMutationItem } from '../../core/reconciliation/types.js';
+import {
+  AiModelRoutingStrategy,
+  ModelRoutingStrategy,
+  createModelRoutingStrategy,
+} from './routingStrategy.js';
 
 /**
  * Checks whether an error is a recoverable provider-level failure eligible for failover
@@ -74,13 +79,18 @@ export function isRecoverableProviderError(error: unknown): boolean {
 export class FallbackAiProvider implements FinancialAiProvider {
   public readonly providerName: string;
   private readonly orderedProviderList: FinancialAiProvider[];
+  private readonly routingStrategy: ModelRoutingStrategy;
 
-  constructor(providerList: FinancialAiProvider[]) {
+  constructor(
+    providerList: FinancialAiProvider[],
+    routingStrategy: AiModelRoutingStrategy | ModelRoutingStrategy = AiModelRoutingStrategy.FALLBACK
+  ) {
     if (!providerList || providerList.length === 0) {
       throw new Error('FallbackAiProvider requires at least one FinancialAiProvider instance.');
     }
     this.orderedProviderList = providerList;
     this.providerName = providerList.map(provider => provider.providerName).join('->');
+    this.routingStrategy = createModelRoutingStrategy(routingStrategy);
   }
 
   public getProviders(): readonly FinancialAiProvider[] {
@@ -257,10 +267,11 @@ export class FallbackAiProvider implements FinancialAiProvider {
     options?: AiProcessingExecutionOptions
   ): Promise<T> {
     let lastEncounteredError: unknown = null;
+    const providersForAttempt = this.routingStrategy.orderCandidates(this.orderedProviderList);
 
-    for (let providerIndex = 0; providerIndex < this.orderedProviderList.length; providerIndex++) {
-      const currentProvider = this.orderedProviderList[providerIndex];
-      const hasNextProvider = providerIndex + 1 < this.orderedProviderList.length;
+    for (let providerIndex = 0; providerIndex < providersForAttempt.length; providerIndex++) {
+      const currentProvider = providersForAttempt[providerIndex];
+      const hasNextProvider = providerIndex + 1 < providersForAttempt.length;
 
       try {
         return await operationHandler(currentProvider);
@@ -279,7 +290,7 @@ export class FallbackAiProvider implements FinancialAiProvider {
         });
 
         if (hasNextProvider && isRecoverable) {
-          const nextProvider = this.orderedProviderList[providerIndex + 1];
+          const nextProvider = providersForAttempt[providerIndex + 1];
           PrometheusMetricsRegistry.getInstance().recordFallback(
             currentProvider.providerName,
             nextProvider.providerName
@@ -294,7 +305,7 @@ export class FallbackAiProvider implements FinancialAiProvider {
                 currentModel: currentProvider.providerName,
                 nextModel: nextProvider.providerName,
                 attemptIndex: providerIndex + 1,
-                totalCandidates: this.orderedProviderList.length,
+                totalCandidates: providersForAttempt.length,
                 reason: conciseErrorMessage,
               });
             } catch (callbackError: unknown) {
@@ -305,7 +316,7 @@ export class FallbackAiProvider implements FinancialAiProvider {
         }
 
         if (hasNextProvider) {
-          const nextProvider = this.orderedProviderList[providerIndex + 1];
+          const nextProvider = providersForAttempt[providerIndex + 1];
           applicationLogger.warn(
             `Provider '${currentProvider.providerName}' encountered error during '${operationName}' (${conciseErrorMessage}). Attempting failover to '${nextProvider.providerName}'...`
           );
@@ -316,7 +327,7 @@ export class FallbackAiProvider implements FinancialAiProvider {
                 currentModel: currentProvider.providerName,
                 nextModel: nextProvider.providerName,
                 attemptIndex: providerIndex + 1,
-                totalCandidates: this.orderedProviderList.length,
+                totalCandidates: providersForAttempt.length,
                 reason: conciseErrorMessage,
               });
             } catch (callbackError: unknown) {
