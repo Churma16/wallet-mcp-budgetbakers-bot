@@ -3,6 +3,7 @@ import { NotificationTransactionHandler } from '../src/core/index.js';
 import { MessageDispatcher } from '../src/core/dispatcher.js';
 import { PendingTransactionService } from '../src/core/pending.js';
 import { TransactionCorrelationEngine } from '../src/email/index.js';
+import { PrometheusMetricsRegistry } from '../src/observability/index.js';
 
 describe('NotificationTransactionHandler', () => {
   function createMockAiProvider(isTransaction = true, amount = -15799) {
@@ -349,5 +350,40 @@ describe('NotificationTransactionHandler', () => {
 
     expect(messaging.broadcastNotification).toHaveBeenCalledTimes(1);
     expect(vi.mocked(messaging.broadcastNotification).mock.calls[0][0]).toContain('Dispatcher Test');
+  });
+
+  it('records forwarded notification metrics for live pushes and skips them on replay', async () => {
+    PrometheusMetricsRegistry.resetInstance();
+    const registry = PrometheusMetricsRegistry.getInstance();
+    registry.setEnabled(true);
+
+    const handler = new NotificationTransactionHandler(
+      createMockAiProvider() as any,
+      createMockWalletCache() as any,
+      new PendingTransactionService(),
+      createMockMessaging() as any
+    );
+
+    await handler.handleNotificationReceived({
+      packageName: 'codes.churma.walletforwarder',
+      title: 'Live Ping',
+      text: 'Connectivity check',
+      isTest: true,
+    });
+
+    await handler.handleNotificationReceived(
+      {
+        packageName: 'codes.churma.walletforwarder',
+        title: 'Replay Ping',
+        text: 'Connectivity check',
+        isTest: true,
+      },
+      { isReplay: true }
+    );
+
+    const metricsOutput = registry.formatPrometheusMetrics();
+    expect(metricsOutput).toContain('wallet_forwarded_notifications_total 1');
+    expect(metricsOutput).not.toContain('wallet_last_forwarded_notification_timestamp_seconds 0');
+    PrometheusMetricsRegistry.resetInstance();
   });
 });
