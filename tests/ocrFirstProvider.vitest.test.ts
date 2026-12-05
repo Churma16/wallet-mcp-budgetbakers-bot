@@ -80,7 +80,7 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     expect(result.records?.[0].currency).toBe('IDR');
   });
 
-  it('fills missing currency from getDefaultCurrency() when text pipeline omits currency and preserves explicit currency', async () => {
+  it('fills missing/blank currency from getDefaultCurrency() while preserving explicit currency and string amount currency hints', async () => {
     const inner = createMockInnerProvider({
       action: 'CREATE_RECORD',
       records: [
@@ -91,9 +91,20 @@ describe('OcrFirstAiProvider (Decorator)', () => {
         } as any,
         {
           accountId: '',
-          amount: -10,
-          currency: 'USD',
+          amount: '$10.00' as any,
           note: 'Cloudflare',
+        } as any,
+        {
+          accountId: '',
+          amount: -50,
+          currency: '   ',
+          note: 'Whitespace currency',
+        },
+        {
+          accountId: '',
+          amount: -15,
+          currency: 'SGD',
+          note: 'Grab SG',
         },
       ],
     });
@@ -108,6 +119,8 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     expect(inner.processImageMessage).not.toHaveBeenCalled();
     expect(result.records?.[0].currency).toBe('IDR');
     expect(result.records?.[1].currency).toBe('USD');
+    expect(result.records?.[2].currency).toBe('IDR');
+    expect(result.records?.[3].currency).toBe('SGD');
   });
 
   it('falls back to Vision when text pipeline returns GENERAL_REPLY (e.g. unparseable OCR output)', async () => {

@@ -149,21 +149,10 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
         );
       }
 
-      const defaultCurrency = getDefaultCurrency();
-      const normalizedIntent: ExtractedFinancialIntent = Array.isArray(textIntent.records)
-        ? {
-            ...textIntent,
-            records: textIntent.records.map(record =>
-              record && typeof record === 'object' && !Array.isArray(record) && !record.currency
-                ? { ...record, currency: defaultCurrency }
-                : record
-            ),
-          }
-        : textIntent;
-
       const validatedIntent = validateReceiptFinancialIntentEnvelope(
-        normalizedIntent,
-        JSON.stringify(normalizedIntent)
+        textIntent,
+        JSON.stringify(textIntent),
+        { fallbackCurrency: getDefaultCurrency() }
       );
       if (!validatedIntent.records || validatedIntent.records.length === 0) {
         throw new Error('Text pipeline returned CREATE_RECORD with empty records for OCR receipt text.');
