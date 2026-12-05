@@ -641,8 +641,6 @@ export const indonesianDictionary: ResponseDictionary = {
 
     aiModelTitle: '<b>🤖 Model AI</b>',
     aiModelInfo: 'Fungsi: Memilih model LLM utama untuk mengekstrak transaksi, struk, dan klasifikasi.',
-    aiModelOptionFlashLite: 'Gemini 3.5 Flash Lite (Cepat)',
-    aiModelOptionFlash: 'Gemini 3.8 Flash (Akurat)',
     aiFallbackToggleLabel: (enabled: boolean) => `🛡 Fallback Otomatis: ${enabled ? 'ON' : 'OFF'}`,
 
     languageTitle: '<b>🌐 Bahasa Respon</b>',

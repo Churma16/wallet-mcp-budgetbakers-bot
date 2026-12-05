@@ -333,22 +333,18 @@ export function loadEnvironmentConfiguration(
 
   const aiProvider: SupportedAiProviderType = aiProviders[0];
 
+  const parseCsvList = (rawValue?: string): string[] =>
+    (rawValue || '')
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean);
+
   const geminiApiKey = process.env.GEMINI_API_KEY || '';
-  const parsedGeminiModels = Array.from(
-    new Set(
-      (process.env.GEMINI_MODELS || '')
-        .split(',')
-        .map(modelItem => modelItem.trim())
-        .filter(Boolean)
-    )
-  );
+  const parsedGeminiModels = Array.from(new Set(parseCsvList(process.env.GEMINI_MODELS)));
   const geminiModel = parsedGeminiModels[0] || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const geminiFallbackModels = parsedGeminiModels.length > 0
     ? parsedGeminiModels.slice(1)
-    : (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.8-flash')
-        .split(',')
-        .map(modelItem => modelItem.trim())
-        .filter(Boolean);
+    : parseCsvList(process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.8-flash');
   const geminiRequestTimeoutSeconds = Number.parseInt(process.env.GEMINI_TIMEOUT_SECONDS || '20', 10) || 20;
   const geminiRequestTimeoutMilliseconds = geminiRequestTimeoutSeconds * 1000;
 
@@ -361,10 +357,7 @@ export function loadEnvironmentConfiguration(
   const aiBaseUrl = process.env.AI_BASE_URL || defaultBaseUrl;
   const aiApiKey = process.env.AI_API_KEY || defaultApiKey;
   const aiModel = process.env.AI_MODEL || defaultModel;
-  const aiFallbackModels = (process.env.AI_FALLBACK_MODELS || '')
-    .split(',')
-    .map(modelItem => modelItem.trim())
-    .filter(Boolean);
+  const aiFallbackModels = parseCsvList(process.env.AI_FALLBACK_MODELS);
   const aiRoutingStrategy = parseAiModelRoutingStrategy(process.env.AI_ROUTING_STRATEGY);
   const aiRequestTimeoutSeconds = Number.parseInt(
     process.env.AI_TIMEOUT_SECONDS || process.env.GEMINI_TIMEOUT_SECONDS || '25',
