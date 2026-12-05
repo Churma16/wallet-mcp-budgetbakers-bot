@@ -139,6 +139,7 @@ export async function executeGeminiGenerationWithFallback(
       metrics.recordModelAttempt(activeModelName, role, 'success');
       metrics.recordResolution(activeModelName, index);
       metrics.recordDuration('gemini', durationSeconds, operation);
+      metrics.recordModelDuration(activeModelName, durationSeconds);
       if (tokenUsage) {
         if (tokenUsage.promptTokens > 0) metrics.recordTokens('gemini', 'input', tokenUsage.promptTokens, modality, operation);
         if (tokenUsage.candidatesTokens > 0) metrics.recordTokens('gemini', 'output', tokenUsage.candidatesTokens, modality, operation);
@@ -199,6 +200,7 @@ export async function executeGeminiGenerationWithFallback(
         metrics.recordRequest('gemini', 'fallback');
         metrics.recordFallback(activeModelName, nextModelName);
         metrics.recordModelAttempt(activeModelName, role, 'error');
+        metrics.recordModelDuration(activeModelName, (Date.now() - requestStartMs) / 1000);
         metrics.recordFallbackTransition(activeModelName, nextModelName, conciseMessage);
         applicationLogger.warn(
           `[Gemini Fallback] Model '${activeModelName}' failed for ${requestContextDescription}: ${conciseMessage}. Trying next model '${nextModelName}'...`
@@ -225,6 +227,7 @@ export async function executeGeminiGenerationWithFallback(
       const metrics = PrometheusMetricsRegistry.getInstance();
       metrics.recordRequest('gemini', 'error');
       metrics.recordModelAttempt(activeModelName, role, 'error');
+      metrics.recordModelDuration(activeModelName, (Date.now() - requestStartMs) / 1000);
       metrics.recordResolution('none', 'exhausted');
       applicationLogger.error(
         `[Gemini Error] Model execution failed permanently for ${requestContextDescription} on '${activeModelName}': ${conciseMessage}`

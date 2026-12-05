@@ -190,8 +190,13 @@ export async function executeChatCompletionWithFallback(
 
       const metrics = PrometheusMetricsRegistry.getInstance();
       const normalizedProvider = (providerName || 'openai').toLowerCase();
+      const durationSeconds = executionDurationMilliseconds / 1000;
+      const role: 'primary' | 'fallback' = modelIndex === 0 ? 'primary' : 'fallback';
       metrics.recordRequest(normalizedProvider, 'success');
-      metrics.recordDuration(normalizedProvider, executionDurationMilliseconds / 1000, operation);
+      metrics.recordModelAttempt(currentCandidateModel, role, 'success');
+      metrics.recordResolution(currentCandidateModel, modelIndex);
+      metrics.recordDuration(normalizedProvider, durationSeconds, operation);
+      metrics.recordModelDuration(currentCandidateModel, durationSeconds);
       if (promptTokens > 0) metrics.recordTokens(normalizedProvider, 'input', promptTokens, 'text', operation);
       if (candidatesTokens > 0) metrics.recordTokens(normalizedProvider, 'output', candidatesTokens, 'text', operation);
 
@@ -255,8 +260,12 @@ export async function executeChatCompletionWithFallback(
         const conciseErrorSummary = formatConciseErrorMessage(errorMessage);
         const metrics = PrometheusMetricsRegistry.getInstance();
         const normalizedProvider = (providerName || 'openai').toLowerCase();
+        const role: 'primary' | 'fallback' = modelIndex === 0 ? 'primary' : 'fallback';
         metrics.recordRequest(normalizedProvider, 'fallback');
         metrics.recordFallback(currentCandidateModel, nextCandidateModel);
+        metrics.recordModelAttempt(currentCandidateModel, role, 'error');
+        metrics.recordModelDuration(currentCandidateModel, executionDurationMilliseconds / 1000);
+        metrics.recordFallbackTransition(currentCandidateModel, nextCandidateModel, conciseErrorSummary);
         applicationLogger.warn(
           `Model '${currentCandidateModel}' failed (${conciseErrorSummary}). Retrying with fallback model '${nextCandidateModel}'...`
         );
@@ -279,7 +288,13 @@ export async function executeChatCompletionWithFallback(
         continue;
       }
 
-      PrometheusMetricsRegistry.getInstance().recordRequest((providerName || 'openai').toLowerCase(), 'error');
+      const metrics = PrometheusMetricsRegistry.getInstance();
+      const normalizedProvider = (providerName || 'openai').toLowerCase();
+      const role: 'primary' | 'fallback' = modelIndex === 0 ? 'primary' : 'fallback';
+      metrics.recordRequest(normalizedProvider, 'error');
+      metrics.recordModelAttempt(currentCandidateModel, role, 'error');
+      metrics.recordModelDuration(currentCandidateModel, executionDurationMilliseconds / 1000);
+      metrics.recordResolution('none', 'exhausted');
       throw new Error(`${providerName} error (${currentCandidateModel}): ${errorMessage}`);
     } finally {
       clearInterval(heartbeatTimer);

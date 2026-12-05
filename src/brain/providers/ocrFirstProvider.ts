@@ -16,6 +16,7 @@ import { WalletAccountItem, WalletCategoryItem } from '../../wallet/index.js';
 import { GateEvaluationResult } from '../../email/index.js';
 import { applicationLogger, formatConciseErrorMessage } from '../../lib/logger.js';
 import { getDefaultCurrency } from '../../config/applicationConfig.js';
+import { PrometheusMetricsRegistry } from '../../observability/index.js';
 import type { BankMutationItem } from '../../core/reconciliation/types.js';
 import { wrapUntrustedPromptText } from '../prompts/promptSecurity.js';
 import { validateReceiptFinancialIntentEnvelope } from './jsonExtraction.js';
@@ -118,9 +119,12 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
     referenceInstant?: Date,
     options?: AiProcessingExecutionOptions
   ): Promise<ExtractedFinancialIntent> {
+    const metrics = PrometheusMetricsRegistry.getInstance();
     let stage: 'OCR extraction' | 'Text LLM receipt parsing' = 'OCR extraction';
     try {
+      const ocrStartMs = Date.now();
       const extractedText = (await this.ocrClient.extractText(imageBuffer, mimeType)).trim();
+      metrics.recordDuration('rapidocr', (Date.now() - ocrStartMs) / 1000, 'ocr_extract');
       if (extractedText.length === 0) {
         throw new Error(
           this.fallbackToVision
@@ -157,11 +161,14 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
       if (!validatedIntent.records || validatedIntent.records.length === 0) {
         throw new Error('Text pipeline returned CREATE_RECORD with empty records for OCR receipt text.');
       }
+      metrics.recordOcrFirstOutcome('success');
       return validatedIntent;
     } catch (error) {
       if (!this.fallbackToVision) {
+        metrics.recordOcrFirstOutcome('error');
         throw error;
       }
+      metrics.recordOcrFirstOutcome('fallback_to_vision');
       applicationLogger.warn(
         `[OCR-First] ${stage} failed (${formatConciseErrorMessage(error)}). Falling back to Vision AI provider.`,
         { scope: 'ai' }
