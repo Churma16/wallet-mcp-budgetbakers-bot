@@ -185,14 +185,51 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     expect(inner.processImageMessage).not.toHaveBeenCalled();
   });
 
-  it('delegates processTextMessage and getPrimaryModel directly to innerProvider', async () => {
+  it('delegates non-image methods to innerProvider and handles optional methods safely', async () => {
     const inner = createMockInnerProvider();
+    inner.generateAccountClarificationQuestion = vi.fn().mockResolvedValue({ question: 'Akun mana?' });
+    inner.interpretAccountClarificationReply = vi.fn().mockResolvedValue({ action: 'clarify' });
+    inner.classifyCategory = vi.fn().mockResolvedValue({ categoryName: 'Food' });
+    inner.interpretRecordDateEdit = vi.fn().mockResolvedValue({
+      resolvedUtcIso: '2026-12-05T10:00:00Z',
+      changeScope: 'TIME_ONLY',
+    });
+    inner.processStatementImages = vi.fn().mockResolvedValue([]);
+
     const ocrClient: OcrServiceClient = { extractText: vi.fn() };
     const decorator = new OcrFirstAiProvider(inner, ocrClient, true);
 
     expect(decorator.getPrimaryModel()).toBe('mock-model');
     await decorator.processTextMessage('kopi 15k', [], []);
     expect(inner.processTextMessage).toHaveBeenCalledWith('kopi 15k', [], [], undefined, undefined);
+
+    await decorator.processEmailTransactionMessage({} as any, 'sub', 'from', 'body', new Date(), [], []);
+    expect(inner.processEmailTransactionMessage).toHaveBeenCalledTimes(1);
+
+    await decorator.generateAccountClarificationQuestion({} as any);
+    expect(inner.generateAccountClarificationQuestion).toHaveBeenCalledTimes(1);
+
+    await decorator.interpretAccountClarificationReply('bca', []);
+    expect(inner.interpretAccountClarificationReply).toHaveBeenCalledTimes(1);
+
+    await decorator.classifyCategory('kopi', []);
+    expect(inner.classifyCategory).toHaveBeenCalledTimes(1);
+
+    await decorator.interpretRecordDateEdit('kemarin', '2026-12-05T00:00:00Z');
+    expect(inner.interpretRecordDateEdit).toHaveBeenCalledTimes(1);
+
+    await decorator.processStatementImages([], 'image/png', '');
+    expect(inner.processStatementImages).toHaveBeenCalledTimes(1);
+
+    const minimalInner = createMockInnerProvider();
+    delete minimalInner.getPrimaryModel;
+    const minimalDecorator = new OcrFirstAiProvider(minimalInner, ocrClient, true);
+    expect(minimalDecorator.getPrimaryModel()).toBe('mock-provider');
+    await expect(minimalDecorator.interpretRecordDateEdit('x', 'y')).resolves.toBeNull();
+    await expect(minimalDecorator.processStatementImages([], 'image/png', '')).resolves.toEqual([]);
+    expect(() => minimalDecorator.generateAccountClarificationQuestion({} as any)).toThrow();
+    expect(() => minimalDecorator.interpretAccountClarificationReply('x', [])).toThrow();
+    expect(() => minimalDecorator.classifyCategory('x', [])).toThrow();
   });
 
   it('HttpOcrServiceClient posts multipart form-data to /ocr and trims text', async () => {
@@ -200,18 +237,18 @@ describe('OcrFirstAiProvider (Decorator)', () => {
       data: { text: '  TOTAL 50.000  ' },
     });
 
-    const client = new HttpOcrServiceClient('http://rapidocr:8000/', 5000);
+    const client = new HttpOcrServiceClient('https://rapidocr.internal:8000/', 5000);
     const text = await client.extractText(Buffer.from('img-bytes'), 'image/png');
 
     expect(text).toBe('TOTAL 50.000');
     expect(postSpy).toHaveBeenCalledWith(
-      'http://rapidocr:8000/ocr',
+      'https://rapidocr.internal:8000/ocr',
       expect.any(FormData),
       { timeout: 5000 }
     );
   });
 
-  it('createFinancialAiProvider wraps with OcrFirstAiProvider only when ocrEnabled is true', () => {
+  it('createFinancialAiProvider wraps with OcrFirstAiProvider only when ocrEnabled and ocrServiceUrl are set', () => {
     const baseConfig = loadEnvironmentConfiguration();
 
     const defaultProvider = createFinancialAiProvider({
@@ -221,11 +258,19 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     });
     expect(defaultProvider).not.toBeInstanceOf(OcrFirstAiProvider);
 
+    const missingUrlProvider = createFinancialAiProvider({
+      ...baseConfig,
+      aiProviders: ['gemini'],
+      ocrEnabled: true,
+      ocrServiceUrl: '',
+    });
+    expect(missingUrlProvider).not.toBeInstanceOf(OcrFirstAiProvider);
+
     const ocrProvider = createFinancialAiProvider({
       ...baseConfig,
       aiProviders: ['gemini'],
       ocrEnabled: true,
-      ocrServiceUrl: 'http://rapidocr:8000',
+      ocrServiceUrl: 'https://rapidocr.internal:8000',
       ocrTimeoutMilliseconds: 10000,
       ocrFallbackToVision: true,
     });

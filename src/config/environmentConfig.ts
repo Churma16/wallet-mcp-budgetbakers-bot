@@ -362,7 +362,7 @@ export function loadEnvironmentConfiguration(
   const aiRequestTimeoutMilliseconds = aiRequestTimeoutSeconds * 1000;
 
   const ocrEnabled = process.env.OCR_ENABLED === 'true';
-  const ocrServiceUrl = process.env.OCR_SERVICE_URL?.trim() || 'http://rapidocr:8000';
+  const ocrServiceUrl = process.env.OCR_SERVICE_URL?.trim() || '';
   const ocrTimeoutMilliseconds = Math.max(
     1000,
     Number.parseInt(process.env.OCR_TIMEOUT_MS || '15000', 10) || 15000

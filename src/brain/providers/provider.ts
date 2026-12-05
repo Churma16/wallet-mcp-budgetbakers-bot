@@ -100,6 +100,12 @@ export function createFinancialAiProvider(
   }
 
   if (environmentConfig.ocrEnabled) {
+    if (!environmentConfig.ocrServiceUrl) {
+      applicationLogger.warn(
+        'OCR_ENABLED=true but OCR_SERVICE_URL is not configured; falling back to direct Vision AI.'
+      );
+      return activeProvider;
+    }
     applicationLogger.info(
       `Enabling OCR-First AI Decorator (${environmentConfig.ocrServiceUrl}, fallbackToVision=${environmentConfig.ocrFallbackToVision})...`
     );
