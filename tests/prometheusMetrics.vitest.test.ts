@@ -152,6 +152,23 @@ describe('PrometheusMetricsRegistry', () => {
     expect(output).toContain('wallet_ai_duration_seconds_bucket{le="2.50",operation="receipt_ocr",provider="gemini"} 1');
   });
 
+  it('records per-model latency histogram and OCR-First outcomes', () => {
+    const registry = PrometheusMetricsRegistry.getInstance();
+    registry.setEnabled(true);
+
+    registry.recordModelDuration('gemini-4-hydrogen', 1.2);
+    registry.recordModelDuration('openrouter/free', 8.5);
+    registry.recordOcrFirstOutcome('success');
+    registry.recordOcrFirstOutcome('fallback_to_vision');
+    registry.recordOcrFirstOutcome('success');
+
+    const output = registry.formatPrometheusMetrics();
+    expect(output).toContain('wallet_ai_model_duration_seconds_bucket{le="2.50",model="gemini-4-hydrogen"} 1');
+    expect(output).toContain('wallet_ai_model_duration_seconds_bucket{le="10.00",model="openrouter/free"} 1');
+    expect(output).toContain('wallet_ocr_first_requests_total{outcome="success"} 2');
+    expect(output).toContain('wallet_ocr_first_requests_total{outcome="fallback_to_vision"} 1');
+  });
+
   it('serves /metrics via NotificationWebhookServer when enabled', async () => {
     const registry = PrometheusMetricsRegistry.getInstance();
     registry.setEnabled(true);

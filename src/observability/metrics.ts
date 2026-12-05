@@ -55,6 +55,7 @@ export class PrometheusMetricsRegistry {
   private readonly accountCounters: Map<string, number> = new Map();
   private readonly receiptScanCounters: Map<string, number> = new Map();
   private readonly bankEmailCounters: Map<string, number> = new Map();
+  private readonly ocrFirstCounters: Map<string, number> = new Map();
 
   // Gauges: Session Health & Ingestion Channel State
   private budgetbakersSessionStatus: number = 1;
@@ -67,6 +68,7 @@ export class PrometheusMetricsRegistry {
   // Histograms: key -> HistogramBucketState
   private readonly durationBuckets: readonly number[] = [0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0];
   private readonly durationHistograms: Map<string, HistogramBucketState> = new Map();
+  private readonly modelDurationHistograms: Map<string, HistogramBucketState> = new Map();
 
   private constructor() {}
 
@@ -201,21 +203,20 @@ export class PrometheusMetricsRegistry {
     this.channelStatuses.set(channel, isConnected ? 1 : 0);
   }
 
-  /**
-   * Records execution latency for an AI generation request in seconds with optional operation tag.
-   */
-  public recordDuration(provider: string, seconds: number, operation: string = 'unknown'): void {
+  private observeHistogram(
+    targetMap: Map<string, HistogramBucketState>,
+    key: string,
+    seconds: number
+  ): void {
     if (!this.enabled || seconds < 0) return;
-    const cleanOp = escapePrometheusLabel(operation, 40);
-    const key = `operation="${cleanOp}",provider="${provider}"`;
-    let hist = this.durationHistograms.get(key);
+    let hist = targetMap.get(key);
     if (!hist) {
       hist = {
         counts: new Array(this.durationBuckets.length).fill(0),
         sum: 0,
         count: 0,
       };
-      this.durationHistograms.set(key, hist);
+      targetMap.set(key, hist);
     }
     hist.sum += seconds;
     hist.count += 1;
@@ -224,6 +225,63 @@ export class PrometheusMetricsRegistry {
         hist.counts[i] += 1;
       }
     }
+  }
+
+  private formatHistogramLines(
+    lines: string[],
+    metricName: string,
+    helpText: string,
+    targetMap: Map<string, HistogramBucketState>,
+    emptyLabels: string
+  ): void {
+    lines.push(`# HELP ${metricName} ${helpText}`);
+    lines.push(`# TYPE ${metricName} histogram`);
+    if (targetMap.size === 0) {
+      for (const le of this.durationBuckets) {
+        lines.push(`${metricName}_bucket{le="${le.toFixed(2)}",${emptyLabels}} 0`);
+      }
+      lines.push(`${metricName}_bucket{le="+Inf",${emptyLabels}} 0`);
+      lines.push(`${metricName}_sum{${emptyLabels}} 0.0`);
+      lines.push(`${metricName}_count{${emptyLabels}} 0`);
+    } else {
+      for (const [labels, hist] of targetMap.entries()) {
+        for (let i = 0; i < this.durationBuckets.length; i++) {
+          const le = this.durationBuckets[i];
+          lines.push(`${metricName}_bucket{le="${le.toFixed(2)}",${labels}} ${hist.counts[i]}`);
+        }
+        lines.push(`${metricName}_bucket{le="+Inf",${labels}} ${hist.count}`);
+        lines.push(`${metricName}_sum{${labels}} ${hist.sum.toFixed(4)}`);
+        lines.push(`${metricName}_count{${labels}} ${hist.count}`);
+      }
+    }
+    lines.push('');
+  }
+
+  /**
+   * Records execution latency for an AI generation request in seconds with optional operation tag.
+   */
+  public recordDuration(provider: string, seconds: number, operation: string = 'unknown'): void {
+    if (!this.enabled || seconds < 0) return;
+    const cleanOp = escapePrometheusLabel(operation, 40);
+    this.observeHistogram(this.durationHistograms, `operation="${cleanOp}",provider="${provider}"`, seconds);
+  }
+
+  /**
+   * Records execution latency per individual AI model in seconds.
+   */
+  public recordModelDuration(model: string, seconds: number): void {
+    if (!this.enabled || seconds < 0) return;
+    const cleanModel = escapePrometheusLabel(model, 80);
+    this.observeHistogram(this.modelDurationHistograms, `model="${cleanModel}"`, seconds);
+  }
+
+  /**
+   * Records OCR-First decorator outcome (direct text success vs Vision fallback vs hard error).
+   */
+  public recordOcrFirstOutcome(outcome: 'success' | 'fallback_to_vision' | 'error'): void {
+    if (!this.enabled) return;
+    const key = `outcome="${outcome}"`;
+    this.ocrFirstCounters.set(key, (this.ocrFirstCounters.get(key) || 0) + 1);
   }
 
   /**
@@ -391,27 +449,22 @@ export class PrometheusMetricsRegistry {
     lines.push('');
 
     // 13. Request duration histogram
-    lines.push('# HELP wallet_ai_duration_seconds Latency of AI requests in seconds');
-    lines.push('# TYPE wallet_ai_duration_seconds histogram');
-    if (this.durationHistograms.size === 0) {
-      for (const le of this.durationBuckets) {
-        lines.push(`wallet_ai_duration_seconds_bucket{le="${le.toFixed(2)}",operation="unknown",provider="gemini"} 0`);
-      }
-      lines.push('wallet_ai_duration_seconds_bucket{le="+Inf",operation="unknown",provider="gemini"} 0');
-      lines.push('wallet_ai_duration_seconds_sum{operation="unknown",provider="gemini"} 0.0');
-      lines.push('wallet_ai_duration_seconds_count{operation="unknown",provider="gemini"} 0');
-    } else {
-      for (const [labels, hist] of this.durationHistograms.entries()) {
-        for (let i = 0; i < this.durationBuckets.length; i++) {
-          const le = this.durationBuckets[i];
-          lines.push(`wallet_ai_duration_seconds_bucket{le="${le.toFixed(2)}",${labels}} ${hist.counts[i]}`);
-        }
-        lines.push(`wallet_ai_duration_seconds_bucket{le="+Inf",${labels}} ${hist.count}`);
-        lines.push(`wallet_ai_duration_seconds_sum{${labels}} ${hist.sum.toFixed(4)}`);
-        lines.push(`wallet_ai_duration_seconds_count{${labels}} ${hist.count}`);
-      }
-    }
-    lines.push('');
+    this.formatHistogramLines(
+      lines,
+      'wallet_ai_duration_seconds',
+      'Latency of AI requests in seconds',
+      this.durationHistograms,
+      'operation="unknown",provider="gemini"'
+    );
+
+    // 13b. Per-model duration histogram
+    this.formatHistogramLines(
+      lines,
+      'wallet_ai_model_duration_seconds',
+      'Latency of AI requests per model in seconds',
+      this.modelDurationHistograms,
+      'model="none"'
+    );
 
     // 14. Context cache event counters
     lines.push('# HELP wallet_ai_cache_events_total Context cache hit and miss events');
@@ -434,6 +487,19 @@ export class PrometheusMetricsRegistry {
     } else {
       for (const [labels, value] of this.fallbackCounters.entries()) {
         lines.push(`wallet_ai_fallback_events_total{${labels}} ${value}`);
+      }
+    }
+    lines.push('');
+
+    // 16. OCR-First pipeline outcome counters
+    lines.push('# HELP wallet_ocr_first_requests_total OCR-First receipt pipeline outcomes');
+    lines.push('# TYPE wallet_ocr_first_requests_total counter');
+    if (this.ocrFirstCounters.size === 0) {
+      lines.push('wallet_ocr_first_requests_total{outcome="success"} 0');
+      lines.push('wallet_ocr_first_requests_total{outcome="fallback_to_vision"} 0');
+    } else {
+      for (const [labels, value] of this.ocrFirstCounters.entries()) {
+        lines.push(`wallet_ocr_first_requests_total{${labels}} ${value}`);
       }
     }
     lines.push('');
