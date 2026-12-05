@@ -59,6 +59,8 @@ export class PrometheusMetricsRegistry {
 
   // Gauges: Session Health & Ingestion Channel State
   private budgetbakersSessionStatus: number = 1;
+  private lastForwardedNotificationTimestampSeconds: number = 0;
+  private forwardedNotificationsTotal: number = 0;
   private readonly channelStatuses: Map<string, number> = new Map([
     ['telegram', 0],
     ['whatsapp', 0],
@@ -285,6 +287,15 @@ export class PrometheusMetricsRegistry {
   }
 
   /**
+   * Records receipt of a live push notification from the mobile companion forwarder app.
+   */
+  public recordForwardedNotification(timestampSeconds: number = Math.floor(Date.now() / 1000)): void {
+    if (!this.enabled) return;
+    this.lastForwardedNotificationTimestampSeconds = timestampSeconds;
+    this.forwardedNotificationsTotal += 1;
+  }
+
+  /**
    * Records context cache hit or miss event.
    */
   public recordCacheEvent(provider: string, status: 'hit' | 'miss'): void {
@@ -502,6 +513,16 @@ export class PrometheusMetricsRegistry {
         lines.push(`wallet_ocr_first_requests_total{${labels}} ${value}`);
       }
     }
+    lines.push('');
+
+    // 17. Mobile companion forwarder telemetry
+    lines.push('# HELP wallet_last_forwarded_notification_timestamp_seconds Unix timestamp of last live notification from companion forwarder');
+    lines.push('# TYPE wallet_last_forwarded_notification_timestamp_seconds gauge');
+    lines.push(`wallet_last_forwarded_notification_timestamp_seconds ${this.lastForwardedNotificationTimestampSeconds}`);
+    lines.push('');
+    lines.push('# HELP wallet_forwarded_notifications_total Total live notifications received from companion forwarder');
+    lines.push('# TYPE wallet_forwarded_notifications_total counter');
+    lines.push(`wallet_forwarded_notifications_total ${this.forwardedNotificationsTotal}`);
     lines.push('');
 
     return lines.join('\n');

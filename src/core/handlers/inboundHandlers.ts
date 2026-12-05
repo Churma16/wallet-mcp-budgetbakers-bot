@@ -16,6 +16,7 @@ import { coordinateInboundTransactionCandidate } from '../inboundCoordinator.js'
 import { InboundReferenceRegistry } from '../referenceRegistry.js';
 import { evaluateNotificationThroughGate } from '../../config/notificationRules.js';
 import { applicationLogger } from '../../lib/logger.js';
+import { PrometheusMetricsRegistry } from '../../observability/index.js';
 
 /**
  * Processes bank or payment notification emails detected by the email listener service.
@@ -140,6 +141,9 @@ export class NotificationTransactionHandler {
     applicationLogger.info(
       `[NotificationWebhook] Processing notification from package: ${payload.packageName}`
     );
+    if (!options?.isReplay) {
+      PrometheusMetricsRegistry.getInstance().recordForwardedNotification();
+    }
     applicationLogger.fileDetail('notification', 'Detected Push Notification Candidate', {
       packageName: payload.packageName,
       title: payload.title,
