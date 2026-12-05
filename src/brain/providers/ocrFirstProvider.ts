@@ -117,7 +117,11 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
     try {
       const extractedText = (await this.ocrClient.extractText(imageBuffer, mimeType)).trim();
       if (extractedText.length === 0) {
-        throw new Error('OCR service returned empty text and OCR_FALLBACK_TO_VISION is disabled.');
+        throw new Error(
+          this.fallbackToVision
+            ? 'OCR service returned empty text.'
+            : 'OCR service returned empty text and OCR_FALLBACK_TO_VISION is disabled.'
+        );
       }
 
       stage = 'Text LLM receipt parsing';
@@ -140,7 +144,14 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
         );
       }
 
-      return validateReceiptFinancialIntentEnvelope(textIntent, JSON.stringify(textIntent));
+      const validatedIntent = validateReceiptFinancialIntentEnvelope(
+        textIntent,
+        JSON.stringify(textIntent)
+      );
+      if (!validatedIntent.records || validatedIntent.records.length === 0) {
+        throw new Error('Text pipeline returned CREATE_RECORD with empty records for OCR receipt text.');
+      }
+      return validatedIntent;
     } catch (error) {
       if (!this.fallbackToVision) {
         throw error;

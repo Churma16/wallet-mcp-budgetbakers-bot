@@ -115,6 +115,22 @@ describe('OcrFirstAiProvider (Decorator)', () => {
     expect(inner.processImageMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('falls back to Vision when text pipeline returns CREATE_RECORD with empty records', async () => {
+    const inner = createMockInnerProvider({
+      action: 'CREATE_RECORD',
+      records: [],
+    });
+    const ocrClient: OcrServiceClient = {
+      extractText: vi.fn().mockResolvedValue('UNREADABLE RECEIPT'),
+    };
+    const decorator = new OcrFirstAiProvider(inner, ocrClient, true);
+
+    await decorator.processImageMessage(Buffer.from('fake-img'), 'image/jpeg', '', [], []);
+
+    expect(inner.processTextMessage).toHaveBeenCalledTimes(1);
+    expect(inner.processImageMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('falls back to Vision when text pipeline returns non-CREATE_RECORD action (e.g. CHECK_BALANCE)', async () => {
     const inner = createMockInnerProvider({
       action: 'CHECK_BALANCE',
