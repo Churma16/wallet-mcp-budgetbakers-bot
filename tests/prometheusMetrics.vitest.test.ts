@@ -167,6 +167,11 @@ describe('PrometheusMetricsRegistry', () => {
     expect(output).toContain('wallet_ai_model_duration_seconds_bucket{le="10.00",model="openrouter/free"} 1');
     expect(output).toContain('wallet_ocr_first_requests_total{outcome="success"} 2');
     expect(output).toContain('wallet_ocr_first_requests_total{outcome="fallback_to_vision"} 1');
+
+    registry.recordForwardedNotification(1765000000);
+    const updatedOutput = registry.formatPrometheusMetrics();
+    expect(updatedOutput).toContain('wallet_last_forwarded_notification_timestamp_seconds 1765000000');
+    expect(updatedOutput).toContain('wallet_forwarded_notifications_total 1');
   });
 
   it('serves /metrics via NotificationWebhookServer when enabled', async () => {
