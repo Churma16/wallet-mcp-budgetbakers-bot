@@ -156,13 +156,22 @@ export class FallbackAiProvider implements FinancialAiProvider {
     mimeType: string,
     optionalCaption: string
   ): Promise<BankMutationItem[]> {
+    const hasStatementProvider = this.orderedProviderList.some(
+      provider => typeof provider.processStatementImages === 'function'
+    );
+    if (!hasStatementProvider) {
+      return [];
+    }
+
     return this.executeWithFallback(
       'processStatementImages',
       async (currentProvider: FinancialAiProvider) => {
-        if (typeof currentProvider.processStatementImages === 'function') {
-          return currentProvider.processStatementImages(imageBuffers, mimeType, optionalCaption);
+        if (typeof currentProvider.processStatementImages !== 'function') {
+          throw new Error(
+            `Provider '${currentProvider.providerName}' does not support processStatementImages.`
+          );
         }
-        return [];
+        return currentProvider.processStatementImages(imageBuffers, mimeType, optionalCaption);
       }
     );
   }

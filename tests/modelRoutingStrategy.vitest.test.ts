@@ -173,4 +173,34 @@ describe('AI Model Routing Strategy', () => {
 
     expect(callSequence).toEqual(['gemini', 'openrouter', 'groq', 'groq']);
   });
+
+  it('FallbackAiProvider.processStatementImages fails over when round-robin picks a provider without processStatementImages', async () => {
+    const openrouterWithoutStatements = {
+      providerName: 'openrouter',
+      processTextMessage: vi.fn(),
+      processImageMessage: vi.fn(),
+      processEmailTransactionMessage: vi.fn(),
+    };
+    const geminiWithStatements = {
+      providerName: 'gemini',
+      processTextMessage: vi.fn(),
+      processImageMessage: vi.fn(),
+      processEmailTransactionMessage: vi.fn(),
+      processStatementImages: vi.fn(async () => [{ amount: -10000, description: 'QRIS' } as any]),
+    };
+
+    const fallbackProvider = new FallbackAiProvider(
+      [openrouterWithoutStatements as any, geminiWithStatements as any],
+      AiModelRoutingStrategy.ROUND_ROBIN
+    );
+
+    const mutations = await fallbackProvider.processStatementImages(
+      [Buffer.from('img')],
+      'image/jpeg',
+      ''
+    );
+
+    expect(geminiWithStatements.processStatementImages).toHaveBeenCalledTimes(1);
+    expect(mutations).toHaveLength(1);
+  });
 });
