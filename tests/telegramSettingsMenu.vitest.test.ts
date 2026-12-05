@@ -120,18 +120,21 @@ describe('Telegram Settings Menu and Callback Gateway Integration', () => {
 
       expect(content.text).toContain('Fungsi: Memilih model LLM utama untuk mengekstrak transaksi, struk, dan klasifikasi.');
 
-      const buttons = content.replyMarkup.inline_keyboard;
+      const buttons = content.replyMarkup.inline_keyboard.flat();
       // Default model is gemini-3.5-flash-lite
-      expect(buttons[0][0].text).toContain('✅');
-      expect(buttons[0][0].text).toContain('Gemini 3.5 Flash Lite');
-      expect(buttons[0][0].callback_data).toBe('settings:set:ai_model:gemini-3.5-flash-lite');
+      const flashLiteBtn = buttons.find(b => b.callback_data === 'settings:set:ai_model:gemini-3.5-flash-lite');
+      expect(flashLiteBtn?.text).toContain('✅');
+      expect(flashLiteBtn?.text).toContain('Gemini 3.5 Flash-Lite');
 
-      expect(buttons[1][0].text).not.toContain('✅');
-      expect(buttons[1][0].text).toContain('Gemini 3.8 Flash');
-      expect(buttons[1][0].callback_data).toBe('settings:set:ai_model:gemini-3.8-flash');
+      const flash38Btn = buttons.find(b => b.callback_data === 'settings:set:ai_model:gemini-3.8-flash');
+      expect(flash38Btn?.text).not.toContain('✅');
+      expect(flash38Btn?.text).toContain('Gemini 3.8 Flash');
 
-      expect(buttons[2][0].text).toContain('Fallback Otomatis: ON');
-      expect(buttons[2][0].callback_data).toBe('settings:toggle:ai_fallback');
+      expect(buttons.some(b => b.callback_data === 'settings:set:ai_model:gemini-4-hydrogen')).toBe(true);
+      expect(buttons.some(b => b.callback_data === 'settings:set:ai_model:gemma-4-26b-a4b-it')).toBe(true);
+
+      const fallbackBtn = buttons.find(b => b.callback_data === 'settings:toggle:ai_fallback');
+      expect(fallbackBtn?.text).toContain('Fallback Otomatis: ON');
     });
 
     it('renders Language sub-menu with one-line function overview in English when requested', () => {

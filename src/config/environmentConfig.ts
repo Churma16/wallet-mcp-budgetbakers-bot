@@ -241,6 +241,7 @@ export const APPLICATION_CONFIG_ENV_KEYS: readonly string[] = [
   'OCR_TIMEOUT_MS',
   'OCR_FALLBACK_TO_VISION',
   'GEMINI_API_KEY',
+  'GEMINI_MODELS',
   'GEMINI_MODEL',
   'GEMINI_FALLBACK_MODELS',
   'GEMINI_TIMEOUT_SECONDS',
@@ -333,11 +334,21 @@ export function loadEnvironmentConfiguration(
   const aiProvider: SupportedAiProviderType = aiProviders[0];
 
   const geminiApiKey = process.env.GEMINI_API_KEY || '';
-  const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-  const geminiFallbackModels = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.8-flash')
-    .split(',')
-    .map(modelItem => modelItem.trim())
-    .filter(Boolean);
+  const parsedGeminiModels = Array.from(
+    new Set(
+      (process.env.GEMINI_MODELS || '')
+        .split(',')
+        .map(modelItem => modelItem.trim())
+        .filter(Boolean)
+    )
+  );
+  const geminiModel = parsedGeminiModels[0] || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const geminiFallbackModels = parsedGeminiModels.length > 0
+    ? parsedGeminiModels.slice(1)
+    : (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.8-flash')
+        .split(',')
+        .map(modelItem => modelItem.trim())
+        .filter(Boolean);
   const geminiRequestTimeoutSeconds = Number.parseInt(process.env.GEMINI_TIMEOUT_SECONDS || '20', 10) || 20;
   const geminiRequestTimeoutMilliseconds = geminiRequestTimeoutSeconds * 1000;
 

@@ -96,26 +96,39 @@ export function createAutoRecordInlineKeyboard(
     .text(dictionary.buttonBackToMain, 'settings:home');
 }
 
+export const AI_STUDIO_FREE_MODEL_PRESETS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
+  { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B A4B' },
+  { id: 'gemma-4-31b-it', label: 'Gemma 4 31B' },
+];
+
 export function createAiModelInlineKeyboard(
   settings: RuntimeSettings,
   languageCode?: SupportedLanguage
 ): InlineKeyboard {
   const dictionary = getDictionary(languageCode).telegramSettings;
-  const isFlashLite = settings.aiModel === 'gemini-3.5-flash-lite';
-  const isFlash = settings.aiModel === 'gemini-3.8-flash';
   const hasFallbackChain =
     Array.isArray(settings.aiFallbackModels) && settings.aiFallbackModels.length > 0;
 
-  return new InlineKeyboard()
-    .text(
-      `${isFlashLite ? '✅ ' : ''}${dictionary.aiModelOptionFlashLite}`,
-      'settings:set:ai_model:gemini-3.5-flash-lite'
-    )
-    .row()
-    .text(
-      `${isFlash ? '✅ ' : ''}${dictionary.aiModelOptionFlash}`,
-      'settings:set:ai_model:gemini-3.8-flash'
-    )
+  const keyboard = new InlineKeyboard();
+  for (let i = 0; i < AI_STUDIO_FREE_MODEL_PRESETS.length; i++) {
+    const preset = AI_STUDIO_FREE_MODEL_PRESETS[i];
+    const isSelected = settings.aiModel === preset.id;
+    keyboard.text(
+      `${isSelected ? '✅ ' : ''}${preset.label}`,
+      `settings:set:ai_model:${preset.id}`
+    );
+    if (i % 2 === 1 && i < AI_STUDIO_FREE_MODEL_PRESETS.length - 1) {
+      keyboard.row();
+    }
+  }
+
+  return keyboard
     .row()
     .text(dictionary.aiFallbackToggleLabel(hasFallbackChain), 'settings:toggle:ai_fallback')
     .row()
