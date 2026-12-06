@@ -20,6 +20,8 @@ import {
 } from '../../gateway/telegramMenu.js';
 import { applicationLogger } from '../../lib/logger.js';
 import type { WalletRecordItem } from '../../wallet/types.js';
+import { ModelFallbackProgressTracker } from '../modelFallbackProgressTracker.js';
+import type { BankMutationItem } from '../reconciliation/types.js';
 
 export interface ReconciliationHandlerDependencies {
   readonly gateway: MessagingGatewayService;
@@ -328,11 +330,44 @@ export class ReconciliationHandler {
       `[Reconciliation] Extracting mutations from ${imageBuffers.length} images for account "${targetAccount.name}"...`
     );
 
-    const rawMutations = await this.deps.brainProvider.processStatementImages(
-      imageBuffers,
-      event.imageMimeType || 'image/jpeg',
-      rawCaption
-    );
+    const primaryModel =
+      typeof this.deps.brainProvider.getPrimaryModel === 'function'
+        ? this.deps.brainProvider.getPrimaryModel()
+        : undefined;
+
+    let handledByModel: string | undefined;
+    const fallbackTracker = new ModelFallbackProgressTracker({
+      gateway: this.deps.gateway,
+      channel: event.channel,
+      chatIdentifier: event.chatIdentifier,
+      primaryModel,
+      gracePeriodMs: 1000,
+      initialMessage: (modelName) =>
+        modelName
+          ? `⏳ Sebentar ya, sedang memproses rekonsiliasi mutasi...\n🤖 Model: \`${modelName}\``
+          : '⏳ Sebentar ya, sedang memproses rekonsiliasi mutasi...',
+      cyclingMessage: (modelName) =>
+        `⏳ Sedang mencoba kembali rekonsiliasi mutasi...\n🤖 Model: \`${modelName}\``,
+    });
+    fallbackTracker.start();
+
+    let rawMutations: BankMutationItem[];
+    try {
+      rawMutations = await this.deps.brainProvider.processStatementImages(
+        imageBuffers,
+        event.imageMimeType || 'image/jpeg',
+        rawCaption,
+        {
+          onFallback: (evt) => fallbackTracker.handleFallback(evt),
+          onModelAttempt: (modelName) => fallbackTracker.setPrimaryModel(modelName),
+          onModelResolved: (modelName) => {
+            handledByModel = modelName;
+          },
+        }
+      );
+    } finally {
+      await fallbackTracker.cleanup();
+    }
 
     if (rawMutations.length === 0) {
       await this.deps.gateway.sendMessage(
@@ -455,7 +490,10 @@ export class ReconciliationHandler {
       ticketReferences
     );
 
-    const cards = formatReconciliationCards(sessionId, comparisonResult, { ticketReferences });
+    const cards = formatReconciliationCards(sessionId, comparisonResult, {
+      ticketReferences,
+      handledByModel,
+    });
 
     // Send Bubble 1: Overview Card
     await this.deps.gateway.sendMessage(event.channel, event.chatIdentifier, cards.overview);

@@ -17,6 +17,8 @@ export interface GeminiFallbackExecutionOptions {
   systemInstruction: string;
   requestContextDescription: string;
   onFallbackAttempt?: ModelFallbackProgressCallback;
+  onModelAttempt?: (modelName: string) => void;
+  onModelResolved?: (modelName: string) => void;
   modality?: 'text' | 'receipt';
   operation?: string;
 }
@@ -72,6 +74,8 @@ export async function executeGeminiGenerationWithFallback(
     systemInstruction,
     requestContextDescription,
     onFallbackAttempt,
+    onModelAttempt,
+    onModelResolved,
     modality = 'text',
     operation = 'unknown',
   } = options;
@@ -85,6 +89,14 @@ export async function executeGeminiGenerationWithFallback(
     const requestStartMs = Date.now();
 
     try {
+      if (isInitialAttempt && onModelAttempt) {
+        try {
+          onModelAttempt(activeModelName);
+        } catch {
+          // Non-critical telemetry callback
+        }
+      }
+
       if (!isInitialAttempt) {
         applicationLogger.info(
           `[Gemini Fallback] Falling back to candidate model: '${activeModelName}' for ${requestContextDescription}`
@@ -172,6 +184,14 @@ export async function executeGeminiGenerationWithFallback(
         responseText: rawResponseText,
         tokenUsage,
       });
+
+      if (onModelResolved) {
+        try {
+          onModelResolved(activeModelName);
+        } catch {
+          // Non-critical telemetry callback
+        }
+      }
 
       return { responseText: rawResponseText, tokenUsage };
     } catch (error: unknown) {

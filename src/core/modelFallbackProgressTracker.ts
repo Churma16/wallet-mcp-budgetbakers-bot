@@ -30,7 +30,7 @@ export class ModelFallbackProgressTracker {
   private readonly gateway: MessagingGatewayService;
   private readonly channel: SupportedMessengerChannel;
   private readonly chatIdentifier: string;
-  private readonly primaryModel?: string;
+  private primaryModel?: string;
   private readonly gracePeriodMs: number;
   private readonly initialMessageResolver: (modelName?: string) => string;
   private readonly cyclingMessageResolver: (modelName: string) => string;
@@ -62,6 +62,16 @@ export class ModelFallbackProgressTracker {
       this.cyclingMessageResolver = () => options.cyclingMessage as string;
     } else {
       this.cyclingMessageResolver = (m) => getDictionary().aiFallbackStatus.cycling(m);
+    }
+  }
+
+  /**
+   * Updates the active primary model name before the grace-period bubble is dispatched
+   * (e.g. when round-robin selects a non-default starting candidate).
+   */
+  public setPrimaryModel(modelName?: string): void {
+    if (modelName) {
+      this.primaryModel = modelName;
     }
   }
 

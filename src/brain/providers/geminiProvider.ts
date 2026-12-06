@@ -126,6 +126,8 @@ export class GeminiAiProvider implements FinancialAiProvider {
     systemInstruction: string;
     requestContextDescription?: string;
     onFallbackAttempt?: ModelFallbackProgressCallback;
+    onModelAttempt?: (modelName: string) => void;
+    onModelResolved?: (modelName: string) => void;
     modality?: 'text' | 'receipt';
     operation?: string;
   }) {
@@ -137,6 +139,8 @@ export class GeminiAiProvider implements FinancialAiProvider {
       systemInstruction: options.systemInstruction,
       requestContextDescription: options.requestContextDescription || 'Gemini financial processing',
       onFallbackAttempt: options.onFallbackAttempt,
+      onModelAttempt: options.onModelAttempt,
+      onModelResolved: options.onModelResolved,
       modality: options.modality,
       operation: options.operation,
     });
@@ -223,7 +227,8 @@ export class GeminiAiProvider implements FinancialAiProvider {
   public async processStatementImages(
     imageBuffers: Buffer[],
     mimeType: string,
-    optionalCaption: string
+    optionalCaption: string,
+    options?: AiProcessingExecutionOptions
   ): Promise<BankMutationItem[]> {
     const systemInstruction = buildStatementSystemInstruction();
     const promptText = buildStatementPrompt(optionalCaption);
@@ -250,6 +255,9 @@ export class GeminiAiProvider implements FinancialAiProvider {
       ],
       systemInstruction,
       requestContextDescription: `Statement extraction (${imageBuffers.length} images, caption: "${optionalCaption}")`,
+      onFallbackAttempt: options?.onFallback,
+      onModelAttempt: options?.onModelAttempt,
+      onModelResolved: options?.onModelResolved,
       modality: 'receipt',
       operation: 'statement_ocr',
     });

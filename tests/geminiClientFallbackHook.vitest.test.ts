@@ -106,4 +106,36 @@ describe('executeGeminiGenerationWithFallback hook behavior', () => {
     expect(result.responseText).toContain('GENERAL_REPLY');
     expect(mockGenerateContent).toHaveBeenCalledTimes(2);
   });
+
+  it('invokes onModelAttempt with initial model and onModelResolved with winning fallback model', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Rate limit 429 exceeded'))
+      .mockResolvedValueOnce({
+        text: JSON.stringify({ mutations: [] }),
+      });
+
+    const mockGoogleClient: any = {
+      models: {
+        generateContent: mockGenerateContent,
+      },
+    };
+
+    const attemptedModels: string[] = [];
+    const resolvedModels: string[] = [];
+
+    await executeGeminiGenerationWithFallback({
+      googleGenAiClient: mockGoogleClient,
+      candidateModelList: ['gemma-4-26b-a4b-it', 'gemini-3.6-flash'],
+      requestTimeoutMilliseconds: 5000,
+      contents: [{ role: 'user', parts: [{ text: 'reconcile' }] }],
+      systemInstruction: 'Test instructions',
+      requestContextDescription: 'Model Resolution Test',
+      onModelAttempt: (model) => attemptedModels.push(model),
+      onModelResolved: (model) => resolvedModels.push(model),
+    });
+
+    expect(attemptedModels).toEqual(['gemma-4-26b-a4b-it']);
+    expect(resolvedModels).toEqual(['gemini-3.6-flash']);
+  });
 });

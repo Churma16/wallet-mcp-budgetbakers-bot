@@ -154,7 +154,8 @@ export class FallbackAiProvider implements FinancialAiProvider {
   public async processStatementImages(
     imageBuffers: Buffer[],
     mimeType: string,
-    optionalCaption: string
+    optionalCaption: string,
+    options?: AiProcessingExecutionOptions
   ): Promise<BankMutationItem[]> {
     const statementProviders = this.orderedProviderList.filter(
       provider => typeof provider.processStatementImages === 'function'
@@ -166,8 +167,8 @@ export class FallbackAiProvider implements FinancialAiProvider {
     return this.executeWithFallback(
       'processStatementImages',
       async (currentProvider: FinancialAiProvider) =>
-        currentProvider.processStatementImages!(imageBuffers, mimeType, optionalCaption),
-      undefined,
+        currentProvider.processStatementImages!(imageBuffers, mimeType, optionalCaption, options),
+      options,
       statementProviders
     );
   }
