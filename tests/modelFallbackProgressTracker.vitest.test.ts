@@ -254,4 +254,47 @@ describe('ModelFallbackProgressTracker', () => {
     // Cleanup should not throw even if deleteMessage rejects
     await expect(tracker.cleanup()).resolves.not.toThrow();
   });
+
+  it('awaits in-flight initial sendMessage and edits bubble when handleFallback fires mid-send', async () => {
+    let resolveSend!: (value: { messageId: string }) => void;
+    const delayedSendPromise = new Promise<{ messageId: string }>((resolve) => {
+      resolveSend = resolve;
+    });
+    mockGateway.sendMessage.mockReturnValue(delayedSendPromise);
+
+    const tracker = new ModelFallbackProgressTracker({
+      gateway: mockGateway as unknown as MessagingGatewayService,
+      channel,
+      chatIdentifier,
+      primaryModel: 'gemma-4-26b-a4b-it',
+      gracePeriodMs: 1000,
+    });
+
+    tracker.start();
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(mockGateway.sendMessage).toHaveBeenCalledTimes(1);
+
+    const fallbackPromise = tracker.handleFallback({
+      currentModel: 'gemma-4-26b-a4b-it',
+      nextModel: 'gemini-3.6-flash',
+      attemptIndex: 1,
+      totalCandidates: 2,
+      reason: 'Request timed out',
+    });
+
+    resolveSend({ messageId: 'status-inflight-msg' });
+    await delayedSendPromise;
+    await fallbackPromise;
+
+    expect(mockGateway.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mockGateway.editMessage).toHaveBeenCalledWith(
+      channel,
+      chatIdentifier,
+      'status-inflight-msg',
+      expect.stringContaining('gemini-3.6-flash')
+    );
+
+    await tracker.cleanup();
+    expect(mockGateway.deleteMessage).toHaveBeenCalledWith(channel, chatIdentifier, 'status-inflight-msg');
+  });
 });

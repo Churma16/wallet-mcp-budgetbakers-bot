@@ -156,6 +156,8 @@ export type ModelFallbackProgressCallback = (event: ModelFallbackEvent) => Promi
 
 export interface AiProcessingExecutionOptions {
   onFallback?: ModelFallbackProgressCallback;
+  onModelAttempt?: (modelName: string) => void;
+  onModelResolved?: (modelName: string) => void;
 }
 
 export interface FinancialAiProvider {
@@ -214,7 +216,8 @@ export interface FinancialAiProvider {
   processStatementImages?(
     imageBuffers: Buffer[],
     mimeType: string,
-    optionalCaption: string
+    optionalCaption: string,
+    options?: AiProcessingExecutionOptions
   ): Promise<import('../core/reconciliation/types.js').BankMutationItem[]>;
 
   getPrimaryModel?(): string;

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { WalletRecordItem } from '../src/wallet/types.js';
 import type { BankMutationItem, ReconciliationRule } from '../src/core/reconciliation/types.js';
 import {
@@ -599,16 +599,21 @@ describe('ReconciliationHandler Workflow Integration', () => {
   function createMockDependencies() {
     const sentMessages: Array<{ channel: string; chatIdentifier: string; text: string; options?: any }> = [];
     const editedMessages: Array<{ channel: string; chatIdentifier: string; messageId: string; text: string; options?: any }> = [];
+    const deletedMessages: Array<{ channel: string; chatIdentifier: string; messageId: string }> = [];
     const clearedMarkupMessages: any[] = [];
     const addedTickets: any[] = [];
 
     const mockGateway = {
       sendMessage: async (channel: string, chatIdentifier: string, text: string, options?: any) => {
         sentMessages.push({ channel, chatIdentifier, text, options });
-        return { messageId: 'msg-sent-1' };
+        return { messageId: `msg-sent-${sentMessages.length}` };
       },
       editMessage: async (channel: string, chatIdentifier: string, messageId: string, text: string, options?: any) => {
         editedMessages.push({ channel, chatIdentifier, messageId, text, options });
+        return true;
+      },
+      deleteMessage: async (channel: string, chatIdentifier: string, messageId: string) => {
+        deletedMessages.push({ channel, chatIdentifier, messageId });
         return true;
       },
       clearNotificationReplyMarkup: async (messageRefs: Record<string, string>) => {
@@ -675,6 +680,7 @@ describe('ReconciliationHandler Workflow Integration', () => {
     return {
       sentMessages,
       editedMessages,
+      deletedMessages,
       clearedMarkupMessages,
       addedTickets,
       deps: {
@@ -1118,6 +1124,60 @@ describe('ReconciliationHandler Workflow Integration', () => {
     expect(sentMessages.length).toBe(1);
     expect(sentMessages[0].text).toContain('Rekonsiliasi: Bank Jago');
   });
+
+  it('shows processing progress bubble with active model and appends handledByModel to overview card', async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps, sentMessages, editedMessages, deletedMessages } = createMockDependencies();
+      deps.brainProvider.getPrimaryModel = () => 'gemini-4-hydrogen';
+      deps.brainProvider.processStatementImages = async (_imgs: any, _mime: any, _cap: any, options?: any) => {
+        options?.onModelAttempt?.('gemma-4-26b-a4b-it');
+        await new Promise(resolve => setTimeout(resolve, 1050));
+        await options?.onFallback?.({
+          currentModel: 'gemma-4-26b-a4b-it',
+          nextModel: 'gemini-3.6-flash',
+          attemptIndex: 1,
+          totalCandidates: 2,
+          reason: 'Request timed out',
+        });
+        options?.onModelResolved?.('gemini-3.6-flash');
+        return [
+          {
+            id: 'mut-1',
+            date: '2026-11-06',
+            amount: 54500,
+            direction: 'DEBIT' as const,
+            counterParty: 'Grab',
+          },
+        ];
+      };
+
+      const handler = new (await import('../src/core/handlers/reconciliationHandler.js')).ReconciliationHandler(deps);
+      const requestPromise = handler.handleReconciliationRequest({
+        channel: 'telegram',
+        senderIdentifier: 'user-1',
+        chatIdentifier: 'chat-1',
+        messageType: 'image',
+        textPayload: '/reconciliation jago',
+        imageBuffer: Buffer.from('fake'),
+      });
+
+      await vi.advanceTimersByTimeAsync(1050);
+      const handled = await requestPromise;
+
+      expect(handled).toBe(true);
+      expect(sentMessages[0].text).toContain('sedang memproses rekonsiliasi mutasi');
+      expect(sentMessages[0].text).toContain('🤖 Model: `gemma-4-26b-a4b-it`');
+      expect(editedMessages[0].text).toContain('Sedang mencoba kembali rekonsiliasi mutasi');
+      expect(editedMessages[0].text).toContain('🤖 Model: `gemini-3.6-flash`');
+      expect(deletedMessages).toHaveLength(1);
+
+      const overviewMessage = sentMessages.find(m => m.text.includes('Hasil Rekonsiliasi: Bank Jago'));
+      expect(overviewMessage?.text).toContain('🤖 _Diproses oleh model:_ `gemini-3.6-flash`');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('ReconciliationPromptStore Lifecycle & Expiration', () => {
@@ -1369,5 +1429,21 @@ describe('Provider Statement Processing Coverage', () => {
     const { buildStatementPrompt } = await import('../src/brain/prompts/promptStatementTemplate.js');
     const prompt = buildStatementPrompt();
     expect(prompt).not.toContain('User Context Caption');
+  });
+
+  it('buildOverviewCard renders handledByModel footer only when provided', () => {
+    const baseResult = {
+      targetAccountId: 'acc-jago',
+      targetAccountName: 'Jago Expense',
+      dateRange: { startDate: '2026-12-01', endDate: '2026-12-05' },
+      totalMutations: 1,
+      matched: [],
+      wrongAccount: [],
+      missing: [],
+      extraInWallet: [],
+    };
+
+    expect(buildOverviewCard(baseResult)).not.toContain('Diproses oleh model');
+    expect(buildOverviewCard(baseResult, 'gemini-3.6-flash')).toContain('🤖 _Diproses oleh model:_ `gemini-3.6-flash`');
   });
 });

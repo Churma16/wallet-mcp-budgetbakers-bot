@@ -30,7 +30,7 @@ export class ModelFallbackProgressTracker {
   private readonly gateway: MessagingGatewayService;
   private readonly channel: SupportedMessengerChannel;
   private readonly chatIdentifier: string;
-  private readonly primaryModel?: string;
+  private primaryModel?: string;
   private readonly gracePeriodMs: number;
   private readonly initialMessageResolver: (modelName?: string) => string;
   private readonly cyclingMessageResolver: (modelName: string) => string;
@@ -66,6 +66,16 @@ export class ModelFallbackProgressTracker {
   }
 
   /**
+   * Updates the active primary model name before the grace-period bubble is dispatched
+   * (e.g. when round-robin selects a non-default starting candidate).
+   */
+  public setPrimaryModel(modelName?: string): void {
+    if (modelName) {
+      this.primaryModel = modelName;
+    }
+  }
+
+  /**
    * Starts the grace period timer. If processing takes longer than gracePeriodMs,
    * a preliminary plain-language status bubble will be dispatched.
    */
@@ -93,6 +103,14 @@ export class ModelFallbackProgressTracker {
     if (this.graceTimer) {
       clearTimeout(this.graceTimer);
       this.graceTimer = null;
+    }
+
+    // Wait for any in-flight initial status send so the fallback update edits it instead of being dropped
+    if (this.isSending && this.sendPromise) {
+      await this.sendPromise;
+    }
+    if (this.isCleanedUp) {
+      return;
     }
 
     applicationLogger.fileDetail('ai', 'Model Fallback Progress Event Triggered', {

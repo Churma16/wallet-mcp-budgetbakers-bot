@@ -26,6 +26,7 @@ export interface InlineKeyboardMarkup {
 
 export interface ReconciliationCardFormatterOptions {
   readonly ticketReferences?: readonly FormattedTicketReference[];
+  readonly handledByModel?: string;
 }
 
 export interface FormattedReconciliationCards {
@@ -93,7 +94,10 @@ export function buildPaginationInlineKeyboard(
   return { inline_keyboard: [row] };
 }
 
-export function buildOverviewCard(result: ReconciliationComparisonResult): string {
+export function buildOverviewCard(
+  result: ReconciliationComparisonResult,
+  handledByModel?: string
+): string {
   const lines: string[] = [
     `📋 *Hasil Rekonsiliasi: ${result.targetAccountName}*`,
     `_Periode: ${formatDateShort(result.dateRange.startDate)} – ${formatDateShort(result.dateRange.endDate)} (${result.totalMutations} transaksi)_\n`,
@@ -104,6 +108,10 @@ export function buildOverviewCard(result: ReconciliationComparisonResult): strin
 
   if (result.matched.length > 0 && result.wrongAccount.length === 0 && result.missing.length === 0) {
     lines.push('\n🎉 *Semua transaksi mutasi tercatat lengkap di Wallet!*');
+  }
+
+  if (handledByModel) {
+    lines.push(`\n🤖 _Diproses oleh model:_ \`${handledByModel}\``);
   }
 
   return lines.join('\n');
@@ -262,7 +270,7 @@ export function formatReconciliationCards(
     }
   }
 
-  const overview = buildOverviewCard(result);
+  const overview = buildOverviewCard(result, options?.handledByModel);
 
   let matched: { text: string; replyMarkup?: InlineKeyboardMarkup } | undefined;
   if (result.matched.length > 0) {

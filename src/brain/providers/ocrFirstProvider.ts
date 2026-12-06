@@ -250,11 +250,12 @@ export class OcrFirstAiProvider implements FinancialAiProvider {
   public processStatementImages(
     imageBuffers: Buffer[],
     mimeType: string,
-    optionalCaption: string
+    optionalCaption: string,
+    options?: AiProcessingExecutionOptions
   ): Promise<BankMutationItem[]> {
     if (typeof this.innerProvider.processStatementImages !== 'function') {
       return Promise.resolve([]);
     }
-    return this.innerProvider.processStatementImages(imageBuffers, mimeType, optionalCaption);
+    return this.innerProvider.processStatementImages(imageBuffers, mimeType, optionalCaption, options);
   }
 }
