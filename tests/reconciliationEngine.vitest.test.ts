@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { WalletRecordItem } from '../src/wallet/types.js';
 import type { BankMutationItem, ReconciliationRule } from '../src/core/reconciliation/types.js';
 import {
@@ -1126,49 +1126,57 @@ describe('ReconciliationHandler Workflow Integration', () => {
   });
 
   it('shows processing progress bubble with active model and appends handledByModel to overview card', async () => {
-    const { deps, sentMessages, editedMessages, deletedMessages } = createMockDependencies();
-    deps.brainProvider.getPrimaryModel = () => 'gemini-4-hydrogen';
-    deps.brainProvider.processStatementImages = async (_imgs: any, _mime: any, _cap: any, options?: any) => {
-      options?.onModelAttempt?.('gemma-4-26b-a4b-it');
-      await new Promise(resolve => setTimeout(resolve, 1050));
-      await options?.onFallback?.({
-        currentModel: 'gemma-4-26b-a4b-it',
-        nextModel: 'gemini-3.6-flash',
-        attemptIndex: 1,
-        totalCandidates: 2,
-        reason: 'Request timed out',
+    vi.useFakeTimers();
+    try {
+      const { deps, sentMessages, editedMessages, deletedMessages } = createMockDependencies();
+      deps.brainProvider.getPrimaryModel = () => 'gemini-4-hydrogen';
+      deps.brainProvider.processStatementImages = async (_imgs: any, _mime: any, _cap: any, options?: any) => {
+        options?.onModelAttempt?.('gemma-4-26b-a4b-it');
+        await new Promise(resolve => setTimeout(resolve, 1050));
+        await options?.onFallback?.({
+          currentModel: 'gemma-4-26b-a4b-it',
+          nextModel: 'gemini-3.6-flash',
+          attemptIndex: 1,
+          totalCandidates: 2,
+          reason: 'Request timed out',
+        });
+        options?.onModelResolved?.('gemini-3.6-flash');
+        return [
+          {
+            id: 'mut-1',
+            date: '2026-11-06',
+            amount: 54500,
+            direction: 'DEBIT' as const,
+            counterParty: 'Grab',
+          },
+        ];
+      };
+
+      const handler = new (await import('../src/core/handlers/reconciliationHandler.js')).ReconciliationHandler(deps);
+      const requestPromise = handler.handleReconciliationRequest({
+        channel: 'telegram',
+        senderIdentifier: 'user-1',
+        chatIdentifier: 'chat-1',
+        messageType: 'image',
+        textPayload: '/reconciliation jago',
+        imageBuffer: Buffer.from('fake'),
       });
-      options?.onModelResolved?.('gemini-3.6-flash');
-      return [
-        {
-          id: 'mut-1',
-          date: '2026-11-06',
-          amount: 54500,
-          direction: 'DEBIT' as const,
-          counterParty: 'Grab',
-        },
-      ];
-    };
 
-    const handler = new (await import('../src/core/handlers/reconciliationHandler.js')).ReconciliationHandler(deps);
-    const handled = await handler.handleReconciliationRequest({
-      channel: 'telegram',
-      senderIdentifier: 'user-1',
-      chatIdentifier: 'chat-1',
-      messageType: 'image',
-      textPayload: '/reconciliation jago',
-      imageBuffer: Buffer.from('fake'),
-    });
+      await vi.advanceTimersByTimeAsync(1050);
+      const handled = await requestPromise;
 
-    expect(handled).toBe(true);
-    expect(sentMessages[0].text).toContain('sedang memproses rekonsiliasi mutasi');
-    expect(sentMessages[0].text).toContain('🤖 Model: `gemma-4-26b-a4b-it`');
-    expect(editedMessages[0].text).toContain('Sedang mencoba kembali rekonsiliasi mutasi');
-    expect(editedMessages[0].text).toContain('🤖 Model: `gemini-3.6-flash`');
-    expect(deletedMessages).toHaveLength(1);
+      expect(handled).toBe(true);
+      expect(sentMessages[0].text).toContain('sedang memproses rekonsiliasi mutasi');
+      expect(sentMessages[0].text).toContain('🤖 Model: `gemma-4-26b-a4b-it`');
+      expect(editedMessages[0].text).toContain('Sedang mencoba kembali rekonsiliasi mutasi');
+      expect(editedMessages[0].text).toContain('🤖 Model: `gemini-3.6-flash`');
+      expect(deletedMessages).toHaveLength(1);
 
-    const overviewMessage = sentMessages.find(m => m.text.includes('Hasil Rekonsiliasi: Bank Jago'));
-    expect(overviewMessage?.text).toContain('🤖 _Diproses oleh model:_ `gemini-3.6-flash`');
+      const overviewMessage = sentMessages.find(m => m.text.includes('Hasil Rekonsiliasi: Bank Jago'));
+      expect(overviewMessage?.text).toContain('🤖 _Diproses oleh model:_ `gemini-3.6-flash`');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -105,6 +105,14 @@ export class ModelFallbackProgressTracker {
       this.graceTimer = null;
     }
 
+    // Wait for any in-flight initial status send so the fallback update edits it instead of being dropped
+    if (this.isSending && this.sendPromise) {
+      await this.sendPromise;
+    }
+    if (this.isCleanedUp) {
+      return;
+    }
+
     applicationLogger.fileDetail('ai', 'Model Fallback Progress Event Triggered', {
       channel: this.channel,
       chatIdentifier: this.chatIdentifier,
