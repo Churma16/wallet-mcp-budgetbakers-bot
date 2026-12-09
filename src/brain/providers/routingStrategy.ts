@@ -3,6 +3,7 @@ import { applicationLogger } from '../../lib/logger.js';
 export enum AiModelRoutingStrategy {
   FALLBACK = 'fallback',
   ROUND_ROBIN = 'round-robin',
+  NINE_ROUTER = '9router',
 }
 
 export interface ModelRoutingStrategy {
@@ -40,6 +41,18 @@ export class RoundRobinRoutingStrategy implements ModelRoutingStrategy {
   }
 }
 
+/**
+ * Delegates fallback and model routing to an external router (e.g. 9Router)
+ * by forwarding only the primary model/combo without local rotation or fallback.
+ */
+export class ExternalRouterRoutingStrategy implements ModelRoutingStrategy {
+  public readonly strategy = AiModelRoutingStrategy.NINE_ROUTER;
+
+  public orderCandidates<T>(candidates: readonly T[]): T[] {
+    return candidates.length > 0 ? [candidates[0]] : [];
+  }
+}
+
 export function parseAiModelRoutingStrategy(rawValue?: string): AiModelRoutingStrategy {
   const normalized = (rawValue || '').trim().toLowerCase();
   if (!normalized || normalized === AiModelRoutingStrategy.FALLBACK) {
@@ -47,6 +60,9 @@ export function parseAiModelRoutingStrategy(rawValue?: string): AiModelRoutingSt
   }
   if (normalized === AiModelRoutingStrategy.ROUND_ROBIN) {
     return AiModelRoutingStrategy.ROUND_ROBIN;
+  }
+  if (normalized === AiModelRoutingStrategy.NINE_ROUTER) {
+    return AiModelRoutingStrategy.NINE_ROUTER;
   }
 
   applicationLogger.warn(
@@ -61,7 +77,11 @@ export function createModelRoutingStrategy(
   if (typeof strategyOrEnum === 'object' && strategyOrEnum !== null) {
     return strategyOrEnum;
   }
-  return strategyOrEnum === AiModelRoutingStrategy.ROUND_ROBIN
-    ? new RoundRobinRoutingStrategy()
-    : new PriorityFallbackRoutingStrategy();
+  if (strategyOrEnum === AiModelRoutingStrategy.ROUND_ROBIN) {
+    return new RoundRobinRoutingStrategy();
+  }
+  if (strategyOrEnum === AiModelRoutingStrategy.NINE_ROUTER) {
+    return new ExternalRouterRoutingStrategy();
+  }
+  return new PriorityFallbackRoutingStrategy();
 }

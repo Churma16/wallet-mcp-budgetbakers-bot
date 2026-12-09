@@ -15,7 +15,7 @@ if (fs.existsSync(defaultEnvPath)) {
   dotenv.config();
 }
 
-export type SupportedAiProviderType = 'gemini' | 'openrouter' | 'groq' | 'ollama' | 'openai' | '9router' | 'custom';
+export type SupportedAiProviderType = 'gemini' | 'openrouter' | 'groq' | 'ollama' | 'openai' | 'custom';
 
 export interface ConfigurationValidationIssue {
   readonly variableName: string;
@@ -175,11 +175,6 @@ export const PROVIDER_CONFIG_STRATEGIES: Record<SupportedAiProviderType, Provide
     getDefaultModel: (fallbackModel: string) => fallbackModel,
     getDefaultApiKey: (fallbackApiKey: string) => fallbackApiKey,
   },
-  '9router': {
-    getDefaultBaseUrl: () => process.env.NINEROUTER_BASE_URL || 'http://9router:20128/v1',
-    getDefaultModel: () => 'free-fast',
-    getDefaultApiKey: () => process.env.NINEROUTER_API_KEY || process.env.AI_API_KEY || '',
-  },
   custom: {
     getDefaultBaseUrl: () => process.env.AI_BASE_URL || '',
     getDefaultModel: (fallbackModel: string) => fallbackModel,
@@ -253,8 +248,6 @@ export const APPLICATION_CONFIG_ENV_KEYS: readonly string[] = [
   'OPENROUTER_API_KEY',
   'GROQ_API_KEY',
   'OPENAI_API_KEY',
-  'NINEROUTER_API_KEY',
-  'NINEROUTER_BASE_URL',
   'WALLET_MCP_BASE_URL',
   'WALLET_MCP_ACCESS_TOKEN',
   'ALLOWED_PHONE_NUMBER',
@@ -326,7 +319,7 @@ export function loadEnvironmentConfiguration(
     Object.assign(process.env, parsedValues);
   }
 
-  const allowedProviderTypes: SupportedAiProviderType[] = ['gemini', 'openrouter', 'groq', 'ollama', 'openai', '9router', 'custom'];
+  const allowedProviderTypes: SupportedAiProviderType[] = ['gemini', 'openrouter', 'groq', 'ollama', 'openai', 'custom'];
   const rawAiProviderEnv = (process.env.AI_PROVIDER || 'gemini').toLowerCase().trim();
 
   const parsedProviders = rawAiProviderEnv
@@ -366,13 +359,13 @@ export function loadEnvironmentConfiguration(
   const aiModel = process.env.AI_MODEL || defaultModel;
   const aiFallbackModels = parseCsvList(process.env.AI_FALLBACK_MODELS);
   const aiRoutingStrategy = parseAiModelRoutingStrategy(process.env.AI_ROUTING_STRATEGY);
-  const defaultAiTimeoutSeconds = aiProvider === '9router'
+  const defaultAiTimeoutSeconds = aiRoutingStrategy === AiModelRoutingStrategy.NINE_ROUTER
     ? '60'
     : (process.env.GEMINI_TIMEOUT_SECONDS || '25');
   const aiRequestTimeoutSeconds = Number.parseInt(
     process.env.AI_TIMEOUT_SECONDS || defaultAiTimeoutSeconds,
     10
-  ) || (aiProvider === '9router' ? 60 : 25);
+  ) || (aiRoutingStrategy === AiModelRoutingStrategy.NINE_ROUTER ? 60 : 25);
   const aiRequestTimeoutMilliseconds = aiRequestTimeoutSeconds * 1000;
 
   const ocrEnabled = process.env.OCR_ENABLED === 'true';

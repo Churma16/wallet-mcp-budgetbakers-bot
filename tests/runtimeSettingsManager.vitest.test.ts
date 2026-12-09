@@ -448,10 +448,12 @@ describe('RuntimeSettingsManager', () => {
     });
   });
 
-  describe('9Router Provider Mode and Fallback Isolation', () => {
-    it('resolves 9router defaults (endpoint, free-fast model, 60s timeout) and isolates Gemini fallbacks', async () => {
+  describe('9Router Routing Strategy and Fallback Isolation', () => {
+    it('delegates routing to external 9router (primary model only, 60s timeout) and isolates Gemini fallbacks', async () => {
       const { loadEnvironmentConfiguration } = await import('../src/config/environmentConfig.js');
+      const { AiModelRoutingStrategy, createModelRoutingStrategy } = await import('../src/brain/providers/routingStrategy.js');
       const prevProvider = process.env.AI_PROVIDER;
+      const prevStrategy = process.env.AI_ROUTING_STRATEGY;
       const prevModel = process.env.AI_MODEL;
       const prevBaseUrl = process.env.AI_BASE_URL;
       const prevFallbacks = process.env.AI_FALLBACK_MODELS;
@@ -460,20 +462,24 @@ describe('RuntimeSettingsManager', () => {
       const prevGeminiTimeout = process.env.GEMINI_TIMEOUT_SECONDS;
 
       try {
-        process.env.AI_PROVIDER = '9router';
-        delete process.env.AI_MODEL;
-        delete process.env.AI_BASE_URL;
+        process.env.AI_PROVIDER = 'custom';
+        process.env.AI_ROUTING_STRATEGY = '9router';
+        process.env.AI_MODEL = 'free-fast';
+        process.env.AI_BASE_URL = 'http://9router:20128/v1';
         process.env.AI_FALLBACK_MODELS = '';
         process.env.GEMINI_MODELS = 'gemini-3.5-flash-lite,gemini-3.8-flash';
         delete process.env.AI_TIMEOUT_SECONDS;
         process.env.GEMINI_TIMEOUT_SECONDS = '20';
 
         const config = loadEnvironmentConfiguration({ skipDotenv: true });
-        expect(config.aiProvider).toBe('9router');
-        expect(config.aiBaseUrl).toBe('http://9router:20128/v1');
+        expect(config.aiProvider).toBe('custom');
+        expect(config.aiRoutingStrategy).toBe(AiModelRoutingStrategy.NINE_ROUTER);
         expect(config.aiModel).toBe('free-fast');
         expect(config.aiFallbackModels).toEqual([]);
         expect(config.aiRequestTimeoutMilliseconds).toBe(60000);
+
+        const strategy = createModelRoutingStrategy(config.aiRoutingStrategy);
+        expect(strategy.orderCandidates(['free-fast', 'gemini-3.8-flash'])).toEqual(['free-fast']);
 
         const manager = new RuntimeSettingsManager(testSettingsFilePath);
         const envDefaults = manager.getEnvironmentDefaults();
@@ -483,6 +489,8 @@ describe('RuntimeSettingsManager', () => {
       } finally {
         if (prevProvider === undefined) delete process.env.AI_PROVIDER;
         else process.env.AI_PROVIDER = prevProvider;
+        if (prevStrategy === undefined) delete process.env.AI_ROUTING_STRATEGY;
+        else process.env.AI_ROUTING_STRATEGY = prevStrategy;
         if (prevModel === undefined) delete process.env.AI_MODEL;
         else process.env.AI_MODEL = prevModel;
         if (prevBaseUrl === undefined) delete process.env.AI_BASE_URL;

@@ -155,7 +155,6 @@ const AI_PROVIDER_CHOICES: readonly SetupChoice[] = [
   { label: 'Groq', value: 'groq' },
   { label: 'OpenAI', value: 'openai' },
   { label: 'Ollama', value: 'ollama' },
-  { label: '9Router (local/self-hosted combo router)', value: '9router' },
   { label: 'Custom OpenAI-compatible endpoint', value: 'custom' },
 ];
 
@@ -170,7 +169,6 @@ const PROVIDER_API_KEY_VARIABLE: Partial<Record<SupportedAiProviderType, string>
   openrouter: 'OPENROUTER_API_KEY',
   groq: 'GROQ_API_KEY',
   openai: 'OPENAI_API_KEY',
-  '9router': 'NINEROUTER_API_KEY',
   custom: 'AI_API_KEY',
 };
 
@@ -179,7 +177,6 @@ const PROVIDER_DEFAULT_BASE_URL: Partial<Record<SupportedAiProviderType, string>
   groq: 'https://api.groq.com/openai/v1',
   openai: 'https://api.openai.com/v1',
   ollama: 'http://localhost:11434/v1',
-  '9router': 'http://9router:20128/v1',
 };
 
 const PROVIDER_DEFAULT_MODEL: Record<SupportedAiProviderType, string> = {
@@ -188,7 +185,6 @@ const PROVIDER_DEFAULT_MODEL: Record<SupportedAiProviderType, string> = {
   groq: 'llama-3.3-70b-versatile',
   openai: 'gpt-4o-mini',
   ollama: 'llama3.2',
-  '9router': 'free-fast',
   custom: '',
 };
 
@@ -214,11 +210,6 @@ const PROVIDER_HELP: Partial<
     acquisitionUrl: 'https://platform.openai.com/api-keys',
     guideAnchor: 'openai',
     hint: 'Create an API key in the OpenAI platform.',
-  },
-  '9router': {
-    acquisitionUrl: 'http://localhost:20128',
-    guideAnchor: '9router',
-    hint: 'Create or copy an API key from your 9Router dashboard (defaults to free-fast combo).',
   },
 };
 
