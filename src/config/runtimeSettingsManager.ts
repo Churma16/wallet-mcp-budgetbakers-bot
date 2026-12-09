@@ -150,11 +150,11 @@ export class RuntimeSettingsManager {
       ? (config.geminiModel || SYSTEM_DEFAULT_RUNTIME_SETTINGS.aiModel)
       : (config.aiModel || config.geminiModel || SYSTEM_DEFAULT_RUNTIME_SETTINGS.aiModel);
 
-    const aiFallbackModels = isGeminiPrimary && config.geminiFallbackModels && config.geminiFallbackModels.length > 0
-      ? config.geminiFallbackModels
-      : (config.aiFallbackModels && config.aiFallbackModels.length > 0
-          ? config.aiFallbackModels
-          : (config.geminiFallbackModels || SYSTEM_DEFAULT_RUNTIME_SETTINGS.aiFallbackModels));
+    const aiFallbackModels = isGeminiPrimary
+      ? (config.geminiFallbackModels && config.geminiFallbackModels.length > 0
+          ? config.geminiFallbackModels
+          : SYSTEM_DEFAULT_RUNTIME_SETTINGS.aiFallbackModels)
+      : (config.aiFallbackModels || []);
 
     const aiRequestTimeoutSeconds = isGeminiPrimary
       ? Math.round(config.geminiRequestTimeoutMilliseconds / 1000)

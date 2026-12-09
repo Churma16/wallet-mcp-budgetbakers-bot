@@ -447,4 +447,63 @@ describe('RuntimeSettingsManager', () => {
       expect((handler as any).resolveActiveCategoryResolutionMode()).toBe('ask');
     });
   });
+
+  describe('9Router Routing Strategy and Fallback Isolation', () => {
+    it('delegates routing to external 9router (primary model only, 60s timeout) and isolates Gemini fallbacks', async () => {
+      const { loadEnvironmentConfiguration } = await import('../src/config/environmentConfig.js');
+      const { AiModelRoutingStrategy, createModelRoutingStrategy } = await import('../src/brain/providers/routingStrategy.js');
+      const prevProvider = process.env.AI_PROVIDER;
+      const prevStrategy = process.env.AI_ROUTING_STRATEGY;
+      const prevModel = process.env.AI_MODEL;
+      const prevBaseUrl = process.env.AI_BASE_URL;
+      const prevFallbacks = process.env.AI_FALLBACK_MODELS;
+      const prevGeminiModels = process.env.GEMINI_MODELS;
+      const prevTimeout = process.env.AI_TIMEOUT_SECONDS;
+      const prevGeminiTimeout = process.env.GEMINI_TIMEOUT_SECONDS;
+
+      try {
+        process.env.AI_PROVIDER = 'custom';
+        process.env.AI_ROUTING_STRATEGY = '9router';
+        process.env.AI_MODEL = 'free-fast';
+        process.env.AI_BASE_URL = 'http://9router:20128/v1';
+        process.env.AI_FALLBACK_MODELS = '';
+        process.env.GEMINI_MODELS = 'gemini-3.5-flash-lite,gemini-3.8-flash';
+        delete process.env.AI_TIMEOUT_SECONDS;
+        process.env.GEMINI_TIMEOUT_SECONDS = '20';
+
+        const config = loadEnvironmentConfiguration({ skipDotenv: true });
+        expect(config.aiProvider).toBe('custom');
+        expect(config.aiRoutingStrategy).toBe(AiModelRoutingStrategy.NINE_ROUTER);
+        expect(config.aiModel).toBe('free-fast');
+        expect(config.aiFallbackModels).toEqual([]);
+        expect(config.aiRequestTimeoutMilliseconds).toBe(60000);
+
+        const strategy = createModelRoutingStrategy(config.aiRoutingStrategy);
+        expect(strategy.orderCandidates(['free-fast', 'gemini-3.8-flash'])).toEqual(['free-fast']);
+
+        const manager = new RuntimeSettingsManager(testSettingsFilePath);
+        const envDefaults = manager.getEnvironmentDefaults();
+        expect(envDefaults.aiModel).toBe('free-fast');
+        expect(envDefaults.aiFallbackModels).toEqual([]);
+        expect(envDefaults.aiRequestTimeoutSeconds).toBe(60);
+      } finally {
+        if (prevProvider === undefined) delete process.env.AI_PROVIDER;
+        else process.env.AI_PROVIDER = prevProvider;
+        if (prevStrategy === undefined) delete process.env.AI_ROUTING_STRATEGY;
+        else process.env.AI_ROUTING_STRATEGY = prevStrategy;
+        if (prevModel === undefined) delete process.env.AI_MODEL;
+        else process.env.AI_MODEL = prevModel;
+        if (prevBaseUrl === undefined) delete process.env.AI_BASE_URL;
+        else process.env.AI_BASE_URL = prevBaseUrl;
+        if (prevFallbacks === undefined) delete process.env.AI_FALLBACK_MODELS;
+        else process.env.AI_FALLBACK_MODELS = prevFallbacks;
+        if (prevGeminiModels === undefined) delete process.env.GEMINI_MODELS;
+        else process.env.GEMINI_MODELS = prevGeminiModels;
+        if (prevTimeout === undefined) delete process.env.AI_TIMEOUT_SECONDS;
+        else process.env.AI_TIMEOUT_SECONDS = prevTimeout;
+        if (prevGeminiTimeout === undefined) delete process.env.GEMINI_TIMEOUT_SECONDS;
+        else process.env.GEMINI_TIMEOUT_SECONDS = prevGeminiTimeout;
+      }
+    });
+  });
 });

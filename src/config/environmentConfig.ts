@@ -359,10 +359,13 @@ export function loadEnvironmentConfiguration(
   const aiModel = process.env.AI_MODEL || defaultModel;
   const aiFallbackModels = parseCsvList(process.env.AI_FALLBACK_MODELS);
   const aiRoutingStrategy = parseAiModelRoutingStrategy(process.env.AI_ROUTING_STRATEGY);
+  const defaultAiTimeoutSeconds = aiRoutingStrategy === AiModelRoutingStrategy.NINE_ROUTER
+    ? '60'
+    : (process.env.GEMINI_TIMEOUT_SECONDS || '25');
   const aiRequestTimeoutSeconds = Number.parseInt(
-    process.env.AI_TIMEOUT_SECONDS || process.env.GEMINI_TIMEOUT_SECONDS || '25',
+    process.env.AI_TIMEOUT_SECONDS || defaultAiTimeoutSeconds,
     10
-  ) || 25;
+  ) || (aiRoutingStrategy === AiModelRoutingStrategy.NINE_ROUTER ? 60 : 25);
   const aiRequestTimeoutMilliseconds = aiRequestTimeoutSeconds * 1000;
 
   const ocrEnabled = process.env.OCR_ENABLED === 'true';
