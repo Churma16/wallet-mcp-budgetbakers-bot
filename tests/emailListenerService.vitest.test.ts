@@ -370,6 +370,63 @@ describe('EmailListenerService atomic writes, concurrency serialization, and in-
       expect(processedIds).toEqual([`<${messageId1}>`, `<${messageId2}>`]);
       expect(internalService.isHandlingIncomingMail).toBe(false);
     });
+
+    it('abandons the wait and returns an empty result when the active scan never finishes', async () => {
+      let isStuckCallbackActive = false;
+      let resolveStuckCallback: (() => void) | undefined;
+      const stuckCallbackGate = new Promise<void>(resolve => {
+        resolveStuckCallback = resolve;
+      });
+
+      const messageId = 'stuck-scan@example.com';
+      const mailStore: Record<number, FakeMailItem> = {
+        1: {
+          source: buildRawEmail(
+            messageId,
+            'Notifikasi Transaksi Stuck',
+            'notifications@bankmandiri.co.id',
+            'Nominal: Rp 25.000\nNo. Referensi: REF-STUCK-01'
+          ),
+          envelope: {
+            from: [{ address: 'notifications@bankmandiri.co.id' }],
+            messageId: `<${messageId}>`,
+          },
+        },
+      };
+
+      const service = new EmailListenerService(
+        'imap.example.com',
+        993,
+        'user@example.com',
+        'password',
+        10,
+        async () => {
+          isStuckCallbackActive = true;
+          await stuckCallbackGate;
+        },
+        tempCacheDir
+      );
+
+      const internalService = service as unknown as EmailListenerTestAccess;
+      internalService.imapClient = createFakeImapClient(mailStore);
+      (internalService as unknown as { activeScanWaitTimeoutMs: number }).activeScanWaitTimeoutMs = 50;
+
+      const stuckScanPromise = service.scanRecentMessages();
+
+      while (!isStuckCallbackActive) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+
+      const rescanResult = await service.rescanMessages(60, { bypassProcessedCache: true });
+
+      expect(rescanResult).toEqual({ scannedUids: 0, detectedCount: 0 });
+      expect(internalService.isHandlingIncomingMail).toBe(true);
+
+      resolveStuckCallback?.();
+      await stuckScanPromise;
+
+      expect(internalService.isHandlingIncomingMail).toBe(false);
+    });
   });
 
   describe('in-flight skipping in performMessagesScan', () => {

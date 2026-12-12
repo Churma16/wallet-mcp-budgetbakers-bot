@@ -86,7 +86,9 @@ export class EmailListenerService {
   private deadLetterQueue: DeadLetterQueueItem[] = [];
   private readonly cacheFilePath: string;
   private readonly maxCachedItemsCount: number = 2000;
-  private readonly scanWaiters: Array<() => void> = [];
+  private readonly activeScanWaitTimeoutMs: number = 60000;
+  private activeScanCompletionPromise: Promise<void> | null = null;
+  private resolveActiveScanCompletion: (() => void) | null = null;
 
   constructor(
     private readonly imapHost: string,
@@ -214,57 +216,78 @@ export class EmailListenerService {
       return { scannedUids: 0, detectedCount: 0 };
     }
 
-    while (this.isHandlingIncomingMail) {
+    if (this.isHandlingIncomingMail) {
+      const didActiveScanFinish = await this.waitForActiveScanToFinish();
+      if (!didActiveScanFinish) {
+        applicationLogger.warn(
+          `Inbound rescan skipped: the active mail scan did not finish within ${this.activeScanWaitTimeoutMs} ms.`
+        );
+        return { scannedUids: 0, detectedCount: 0 };
+      }
       if (!this.imapClient || !this.imapClient.usable) {
         return { scannedUids: 0, detectedCount: 0 };
       }
-      await new Promise<void>(resolve => {
-        let timer: NodeJS.Timeout | null = null;
-        const waiter = () => {
-          if (timer) {
-            clearTimeout(timer);
-          }
-          resolve();
-        };
-        timer = setTimeout(() => {
-          const index = this.scanWaiters.indexOf(waiter);
-          if (index !== -1) {
-            this.scanWaiters.splice(index, 1);
-          }
-          resolve();
-        }, 50);
-        timer.unref?.();
-        this.scanWaiters.push(waiter);
-      });
     }
 
-    if (!this.imapClient || !this.imapClient.usable) {
-      return { scannedUids: 0, detectedCount: 0 };
-    }
-
-    this.isHandlingIncomingMail = true;
+    this.beginExclusiveScan();
     try {
       return await this.performMessagesScan({
         lookbackMinutes,
         bypassProcessedCache: options?.bypassProcessedCache ?? true,
       });
     } finally {
-      this.isHandlingIncomingMail = false;
+      this.endExclusiveScan();
       if (this.hasPendingScanRequest && this.imapClient?.usable) {
         this.hasPendingScanRequest = false;
         void this.scanRecentMessages();
       }
-      this.notifyScanWaiters();
     }
   }
 
   /**
-   * Wakes up the next queued scan request waiting on an active scan pass
+   * Marks an exclusive scan pass as started and exposes a promise that settles when it ends
    */
-  private notifyScanWaiters(): void {
-    const nextWaiter = this.scanWaiters.shift();
-    if (nextWaiter) {
-      nextWaiter();
+  private beginExclusiveScan(): void {
+    this.isHandlingIncomingMail = true;
+    this.activeScanCompletionPromise = new Promise<void>(resolve => {
+      this.resolveActiveScanCompletion = resolve;
+    });
+  }
+
+  /**
+   * Releases the exclusive scan pass and wakes any waiter blocked on its completion
+   */
+  private endExclusiveScan(): void {
+    this.isHandlingIncomingMail = false;
+    const resolveCompletion = this.resolveActiveScanCompletion;
+    this.resolveActiveScanCompletion = null;
+    this.activeScanCompletionPromise = null;
+    resolveCompletion?.();
+  }
+
+  /**
+   * Waits for the in-flight scan pass to finish, bounded so a wedged IMAP call cannot block forever
+   */
+  private async waitForActiveScanToFinish(): Promise<boolean> {
+    const activeScan = this.activeScanCompletionPromise;
+    if (!activeScan) {
+      return false;
+    }
+    let timeoutTimer: NodeJS.Timeout | null = null;
+    try {
+      const timeoutOutcome = new Promise<'timed-out'>(resolve => {
+        timeoutTimer = setTimeout(() => resolve('timed-out'), this.activeScanWaitTimeoutMs);
+        timeoutTimer.unref?.();
+      });
+      const outcome = await Promise.race([
+        activeScan.then(() => 'finished' as const),
+        timeoutOutcome,
+      ]);
+      return outcome === 'finished';
+    } finally {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+      }
     }
   }
 
@@ -604,7 +627,7 @@ export class EmailListenerService {
       return;
     }
 
-    this.isHandlingIncomingMail = true;
+    this.beginExclusiveScan();
 
     try {
       do {
@@ -612,9 +635,8 @@ export class EmailListenerService {
         await this.performRecentMessagesScan();
       } while (this.hasPendingScanRequest && this.imapClient?.usable);
     } finally {
-      this.isHandlingIncomingMail = false;
       this.hasPendingScanRequest = false;
-      this.notifyScanWaiters();
+      this.endExclusiveScan();
     }
   }
 
@@ -853,9 +875,8 @@ export class EmailListenerService {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    while (this.scanWaiters.length > 0) {
-      const waiter = this.scanWaiters.shift();
-      waiter?.();
+    if (this.isHandlingIncomingMail) {
+      this.endExclusiveScan();
     }
     if (this.imapClient) {
       try {
