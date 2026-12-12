@@ -86,6 +86,9 @@ export class EmailListenerService {
   private deadLetterQueue: DeadLetterQueueItem[] = [];
   private readonly cacheFilePath: string;
   private readonly maxCachedItemsCount: number = 2000;
+  private readonly activeScanWaitTimeoutMs: number = 60000;
+  private activeScanCompletionPromise: Promise<void> | null = null;
+  private resolveActiveScanCompletion: (() => void) | null = null;
 
   constructor(
     private readonly imapHost: string,
@@ -167,7 +170,19 @@ export class EmailListenerService {
         deadLetterQueue: trimmedDlq,
       };
 
-      fs.writeFileSync(this.cacheFilePath, JSON.stringify(cachePayload, null, 2), 'utf8');
+      const tempFilePath = `${this.cacheFilePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+      try {
+        fs.writeFileSync(tempFilePath, JSON.stringify(cachePayload, null, 2), 'utf8');
+        fs.renameSync(tempFilePath, this.cacheFilePath);
+      } finally {
+        if (fs.existsSync(tempFilePath)) {
+          try {
+            fs.unlinkSync(tempFilePath);
+          } catch {
+            // Ignore cleanup error
+          }
+        }
+      }
     } catch (saveError) {
       applicationLogger.warn(`Failed to save transaction cache: ${saveError}`);
     }
@@ -201,10 +216,80 @@ export class EmailListenerService {
       return { scannedUids: 0, detectedCount: 0 };
     }
 
-    return this.performMessagesScan({
-      lookbackMinutes,
-      bypassProcessedCache: options?.bypassProcessedCache ?? true,
+    const waitDeadline = Date.now() + this.activeScanWaitTimeoutMs;
+    while (this.isHandlingIncomingMail) {
+      const remainingMs = waitDeadline - Date.now();
+      if (remainingMs <= 0 || !(await this.waitForActiveScanToFinish(remainingMs))) {
+        applicationLogger.warn(
+          `Inbound rescan skipped: the active mail scan did not finish within ${this.activeScanWaitTimeoutMs} ms.`
+        );
+        return { scannedUids: 0, detectedCount: 0 };
+      }
+      if (!this.imapClient || !this.imapClient.usable) {
+        return { scannedUids: 0, detectedCount: 0 };
+      }
+    }
+
+    this.beginExclusiveScan();
+    try {
+      return await this.performMessagesScan({
+        lookbackMinutes,
+        bypassProcessedCache: options?.bypassProcessedCache ?? true,
+      });
+    } finally {
+      this.endExclusiveScan();
+      if (this.hasPendingScanRequest && this.imapClient?.usable) {
+        this.hasPendingScanRequest = false;
+        void this.scanRecentMessages();
+      }
+    }
+  }
+
+  /**
+   * Marks an exclusive scan pass as started and exposes a promise that settles when it ends
+   */
+  private beginExclusiveScan(): void {
+    this.isHandlingIncomingMail = true;
+    this.activeScanCompletionPromise = new Promise<void>(resolve => {
+      this.resolveActiveScanCompletion = resolve;
     });
+  }
+
+  /**
+   * Releases the exclusive scan pass and wakes any waiter blocked on its completion
+   */
+  private endExclusiveScan(): void {
+    this.isHandlingIncomingMail = false;
+    const resolveCompletion = this.resolveActiveScanCompletion;
+    this.resolveActiveScanCompletion = null;
+    this.activeScanCompletionPromise = null;
+    resolveCompletion?.();
+  }
+
+  /**
+   * Waits for the in-flight scan pass to finish, bounded so a wedged IMAP call cannot block forever
+   */
+  private async waitForActiveScanToFinish(timeoutMs: number): Promise<boolean> {
+    const activeScan = this.activeScanCompletionPromise;
+    if (!activeScan) {
+      return false;
+    }
+    let timeoutTimer: NodeJS.Timeout | null = null;
+    try {
+      const timeoutOutcome = new Promise<'timed-out'>(resolve => {
+        timeoutTimer = setTimeout(() => resolve('timed-out'), Math.max(timeoutMs, 0));
+        timeoutTimer.unref?.();
+      });
+      const outcome = await Promise.race([
+        activeScan.then(() => 'finished' as const),
+        timeoutOutcome,
+      ]);
+      return outcome === 'finished';
+    } finally {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+      }
+    }
   }
 
   /**
@@ -543,7 +628,7 @@ export class EmailListenerService {
       return;
     }
 
-    this.isHandlingIncomingMail = true;
+    this.beginExclusiveScan();
 
     try {
       do {
@@ -551,8 +636,8 @@ export class EmailListenerService {
         await this.performRecentMessagesScan();
       } while (this.hasPendingScanRequest && this.imapClient?.usable);
     } finally {
-      this.isHandlingIncomingMail = false;
       this.hasPendingScanRequest = false;
+      this.endExclusiveScan();
     }
   }
 
@@ -620,14 +705,12 @@ export class EmailListenerService {
           const envelopeMessageId = fetchResult.envelope?.messageId;
           if (envelopeMessageId) {
             currentMessageId = envelopeMessageId;
-          }
-          const isEnvelopeAlreadyProcessed = Boolean(
-            envelopeMessageId &&
-              (this.isMessageAlreadyProcessed(envelopeMessageId) || this.isMessageInFlight(envelopeMessageId))
-          );
-
-          if (isEnvelopeAlreadyProcessed && !bypassProcessedCache) {
-            continue;
+            if (this.isMessageInFlight(envelopeMessageId)) {
+              continue;
+            }
+            if (!bypassProcessedCache && this.isMessageAlreadyProcessed(envelopeMessageId)) {
+              continue;
+            }
           }
 
           // Parse raw RFC822 MIME source
@@ -652,7 +735,10 @@ export class EmailListenerService {
           currentDate = emailDate;
 
           // Fast deduplication check: Has this email message ID already been processed or claimed by another scan?
-          if (!bypassProcessedCache && (this.isMessageAlreadyProcessed(rawMessageId) || this.isMessageInFlight(rawMessageId))) {
+          if (this.isMessageInFlight(rawMessageId)) {
+            continue;
+          }
+          if (!bypassProcessedCache && this.isMessageAlreadyProcessed(rawMessageId)) {
             continue;
           }
 
@@ -789,6 +875,9 @@ export class EmailListenerService {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.isHandlingIncomingMail) {
+      this.endExclusiveScan();
     }
     if (this.imapClient) {
       try {

@@ -58,6 +58,8 @@ function validateKnownExplicitIdentifier(
   knownIds: ReadonlySet<string>,
   referenceType: 'account' | 'category'
 ): RejectedSemanticToolBoundaryDecision | null {
+  // An empty known-id set means the entity cache is cold, so nothing can be verified and
+  // enforcement is deliberately skipped rather than rejecting every hint.
   if (!rawReference || knownIds.size === 0 || !looksLikeExplicitIdentifier(rawReference)) {
     return null;
   }
@@ -166,6 +168,14 @@ export function validateAndCloneRecord(
     if (destinationReferenceRejection) {
       return destinationReferenceRejection;
     }
+    const destinationHintReferenceRejection = validateKnownExplicitIdentifier(
+      typeof rawRecord.transfer.accountHint === 'string' ? rawRecord.transfer.accountHint : undefined,
+      knownAccountIds,
+      'account'
+    );
+    if (destinationHintReferenceRejection) {
+      return destinationHintReferenceRejection;
+    }
   }
 
   const accountReferenceRejection = validateKnownExplicitIdentifier(
@@ -177,6 +187,15 @@ export function validateAndCloneRecord(
     return accountReferenceRejection;
   }
 
+  const accountHintReferenceRejection = validateKnownExplicitIdentifier(
+    typeof rawRecord.accountHint === 'string' ? rawRecord.accountHint : undefined,
+    knownAccountIds,
+    'account'
+  );
+  if (accountHintReferenceRejection) {
+    return accountHintReferenceRejection;
+  }
+
   const categoryReferenceRejection = validateKnownExplicitIdentifier(
     typeof rawRecord.categoryId === 'string' ? rawRecord.categoryId : undefined,
     knownCategoryIds,
@@ -184,6 +203,15 @@ export function validateAndCloneRecord(
   );
   if (categoryReferenceRejection) {
     return categoryReferenceRejection;
+  }
+
+  const categoryHintReferenceRejection = validateKnownExplicitIdentifier(
+    typeof rawRecord.categoryHint === 'string' ? rawRecord.categoryHint : undefined,
+    knownCategoryIds,
+    'category'
+  );
+  if (categoryHintReferenceRejection) {
+    return categoryHintReferenceRejection;
   }
 
   const clonedRecord = { ...rawRecord };
