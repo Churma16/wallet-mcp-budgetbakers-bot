@@ -427,6 +427,101 @@ describe('EmailListenerService atomic writes, concurrency serialization, and in-
 
       expect(internalService.isHandlingIncomingMail).toBe(false);
     });
+
+    it('keeps a waiting rescanMessages exclusive when a queued scan re-entry takes over', async () => {
+      let concurrentScanPassCount = 0;
+      let maxConcurrentScanPassCount = 0;
+      let isFirstCallbackActive = false;
+      let resolveFirstCallback: (() => void) | undefined;
+      const firstCallbackGate = new Promise<void>(resolve => {
+        resolveFirstCallback = resolve;
+      });
+
+      const messageId = 'reentry-race@example.com';
+      const mailStore: Record<number, FakeMailItem> = {
+        1: {
+          source: buildRawEmail(
+            messageId,
+            'Notifikasi Transaksi Re-entry',
+            'notifications@bankmandiri.co.id',
+            'Nominal: Rp 60.000\nNo. Referensi: REF-REENTRY-01'
+          ),
+          envelope: {
+            from: [{ address: 'notifications@bankmandiri.co.id' }],
+            messageId: `<${messageId}>`,
+          },
+        },
+      };
+
+      const service = new EmailListenerService(
+        'imap.example.com',
+        993,
+        'user@example.com',
+        'password',
+        10,
+        async () => {
+          isFirstCallbackActive = true;
+          await firstCallbackGate;
+        },
+        tempCacheDir
+      );
+
+      const fakeClient: FakeImapClient = {
+        usable: true,
+        search: async () => {
+          concurrentScanPassCount += 1;
+          maxConcurrentScanPassCount = Math.max(maxConcurrentScanPassCount, concurrentScanPassCount);
+          await new Promise(resolve => setTimeout(resolve, 30));
+          concurrentScanPassCount -= 1;
+          return [1];
+        },
+        fetchOne: async (uid: string) => {
+          const item = mailStore[Number(uid)];
+          return {
+            source: item.source,
+            internalDate: new Date(),
+            envelope: item.envelope,
+          };
+        },
+      };
+
+      const internalService = service as unknown as EmailListenerTestAccess;
+      internalService.imapClient = fakeClient;
+
+      // First rescan owns the exclusive scan pass
+      const firstRescanPromise = service.rescanMessages(60, { bypassProcessedCache: true });
+
+      while (!isFirstCallbackActive) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+
+      // An IMAP event arrives mid-scan: queued as a pending scan request
+      await service.scanRecentMessages();
+
+      // A second rescan arrives and must wait for the running pass
+      let isSecondRescanFinished = false;
+      const secondRescanPromise = service
+        .rescanMessages(60, { bypassProcessedCache: true })
+        .then(result => {
+          isSecondRescanFinished = true;
+          return result;
+        });
+
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(isSecondRescanFinished).toBe(false);
+
+      resolveFirstCallback?.();
+      await firstRescanPromise;
+
+      while (!isSecondRescanFinished) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+
+      await secondRescanPromise;
+
+      expect(maxConcurrentScanPassCount).toBe(1);
+      expect(internalService.isHandlingIncomingMail).toBe(false);
+    });
   });
 
   describe('in-flight skipping in performMessagesScan', () => {

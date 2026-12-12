@@ -216,9 +216,10 @@ export class EmailListenerService {
       return { scannedUids: 0, detectedCount: 0 };
     }
 
-    if (this.isHandlingIncomingMail) {
-      const didActiveScanFinish = await this.waitForActiveScanToFinish();
-      if (!didActiveScanFinish) {
+    const waitDeadline = Date.now() + this.activeScanWaitTimeoutMs;
+    while (this.isHandlingIncomingMail) {
+      const remainingMs = waitDeadline - Date.now();
+      if (remainingMs <= 0 || !(await this.waitForActiveScanToFinish(remainingMs))) {
         applicationLogger.warn(
           `Inbound rescan skipped: the active mail scan did not finish within ${this.activeScanWaitTimeoutMs} ms.`
         );
@@ -268,7 +269,7 @@ export class EmailListenerService {
   /**
    * Waits for the in-flight scan pass to finish, bounded so a wedged IMAP call cannot block forever
    */
-  private async waitForActiveScanToFinish(): Promise<boolean> {
+  private async waitForActiveScanToFinish(timeoutMs: number): Promise<boolean> {
     const activeScan = this.activeScanCompletionPromise;
     if (!activeScan) {
       return false;
@@ -276,7 +277,7 @@ export class EmailListenerService {
     let timeoutTimer: NodeJS.Timeout | null = null;
     try {
       const timeoutOutcome = new Promise<'timed-out'>(resolve => {
-        timeoutTimer = setTimeout(() => resolve('timed-out'), this.activeScanWaitTimeoutMs);
+        timeoutTimer = setTimeout(() => resolve('timed-out'), Math.max(timeoutMs, 0));
         timeoutTimer.unref?.();
       });
       const outcome = await Promise.race([

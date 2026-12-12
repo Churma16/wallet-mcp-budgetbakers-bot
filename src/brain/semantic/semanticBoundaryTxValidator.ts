@@ -58,6 +58,8 @@ function validateKnownExplicitIdentifier(
   knownIds: ReadonlySet<string>,
   referenceType: 'account' | 'category'
 ): RejectedSemanticToolBoundaryDecision | null {
+  // An empty known-id set means the entity cache is cold, so nothing can be verified and
+  // enforcement is deliberately skipped rather than rejecting every hint.
   if (!rawReference || knownIds.size === 0 || !looksLikeExplicitIdentifier(rawReference)) {
     return null;
   }
