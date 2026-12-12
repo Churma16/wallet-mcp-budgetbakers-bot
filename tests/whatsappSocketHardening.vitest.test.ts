@@ -209,9 +209,9 @@ describe('WhatsappMessagingAdapter socket hardening and typing presence', () => 
   });
 
   describe('socket reconnect cleanup and leak prevention', () => {
-    it('invokes end(undefined) on existing socket instance before clearing socketInstance during cleanup', () => {
+    it('invokes end(undefined) on existing socket instance before clearing socketInstance during cleanup', async () => {
       const removeAllListenersSpy = vi.fn();
-      const endSpy = vi.fn();
+      const endSpy = vi.fn(async () => {});
 
       const mockSocket = {
         ev: {
@@ -228,7 +228,7 @@ describe('WhatsappMessagingAdapter socket hardening and typing presence', () => 
 
       (adapter as unknown as { socketInstance: typeof mockSocket }).socketInstance = mockSocket;
 
-      (adapter as unknown as { removeSocketListeners: () => void }).removeSocketListeners();
+      await (adapter as unknown as { removeSocketListeners: () => Promise<void> }).removeSocketListeners();
 
       expect(removeAllListenersSpy).toHaveBeenCalledWith('creds.update');
       expect(removeAllListenersSpy).toHaveBeenCalledWith('connection.update');
@@ -238,7 +238,30 @@ describe('WhatsappMessagingAdapter socket hardening and typing presence', () => 
       expect((adapter as unknown as { socketInstance: unknown }).socketInstance).toBeNull();
     });
 
-    it('gracefully swallows errors thrown by socket.end without throwing uncaught exceptions', () => {
+    it('awaits socket end so the previous socket is fully closed before a new connection starts', async () => {
+      let socketEndSettled = false;
+      const mockSocket = {
+        ev: { removeAllListeners: vi.fn() },
+        end: async () => {
+          await new Promise(resolve => setTimeout(resolve, 10));
+          socketEndSettled = true;
+        },
+      };
+
+      const adapter = new WhatsappMessagingAdapter(
+        dummySessionDirectory,
+        dummyPhoneNumber,
+        dummyCallback
+      );
+
+      (adapter as unknown as { socketInstance: typeof mockSocket }).socketInstance = mockSocket;
+
+      await (adapter as unknown as { removeSocketListeners: () => Promise<void> }).removeSocketListeners();
+
+      expect(socketEndSettled).toBe(true);
+    });
+
+    it('swallows a synchronous throw from socket.end without raising an uncaught exception', async () => {
       const mockSocket = {
         ev: {
           removeAllListeners: vi.fn(),
@@ -256,23 +279,46 @@ describe('WhatsappMessagingAdapter socket hardening and typing presence', () => 
 
       (adapter as unknown as { socketInstance: typeof mockSocket }).socketInstance = mockSocket;
 
-      expect(() => {
-        (adapter as unknown as { removeSocketListeners: () => void }).removeSocketListeners();
-      }).not.toThrow();
+      await expect(
+        (adapter as unknown as { removeSocketListeners: () => Promise<void> }).removeSocketListeners()
+      ).resolves.toBeUndefined();
 
       expect((adapter as unknown as { socketInstance: unknown }).socketInstance).toBeNull();
     });
 
-    it('does nothing when no socketInstance exists', () => {
+    it('swallows a rejected socket.end promise instead of leaking an unhandled rejection', async () => {
+      const mockSocket = {
+        ev: { removeAllListeners: vi.fn() },
+        end: vi.fn(async () => {
+          throw new Error('Stream Errored (conflict)');
+        }),
+      };
+
       const adapter = new WhatsappMessagingAdapter(
         dummySessionDirectory,
         dummyPhoneNumber,
         dummyCallback
       );
 
-      expect(() => {
-        (adapter as unknown as { removeSocketListeners: () => void }).removeSocketListeners();
-      }).not.toThrow();
+      (adapter as unknown as { socketInstance: typeof mockSocket }).socketInstance = mockSocket;
+
+      await expect(
+        (adapter as unknown as { removeSocketListeners: () => Promise<void> }).removeSocketListeners()
+      ).resolves.toBeUndefined();
+
+      expect((adapter as unknown as { socketInstance: unknown }).socketInstance).toBeNull();
+    });
+
+    it('does nothing when no socketInstance exists', async () => {
+      const adapter = new WhatsappMessagingAdapter(
+        dummySessionDirectory,
+        dummyPhoneNumber,
+        dummyCallback
+      );
+
+      await expect(
+        (adapter as unknown as { removeSocketListeners: () => Promise<void> }).removeSocketListeners()
+      ).resolves.toBeUndefined();
 
       expect((adapter as unknown as { socketInstance: unknown }).socketInstance).toBeNull();
     });

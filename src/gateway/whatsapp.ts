@@ -673,7 +673,7 @@ export class WhatsappMessagingAdapter implements MessagingAdapter {
     this.connectionResilience.stop();
     this.outboundQueue.resume();
     try {
-      this.removeSocketListeners();
+      await this.removeSocketListeners();
       const { state, saveCreds } = await useMultiFileAuthState(this.sessionDataDirectoryPath);
       this.socketInstance = makeWASocket({
         auth: state,
@@ -813,14 +813,17 @@ export class WhatsappMessagingAdapter implements MessagingAdapter {
     }
   }
 
-  private removeSocketListeners(): void {
-    if (!this.socketInstance) return;
-    this.socketInstance.ev.removeAllListeners('creds.update');
-    this.socketInstance.ev.removeAllListeners('connection.update');
-    this.socketInstance.ev.removeAllListeners('messages.upsert');
-    try {
-      this.socketInstance.end(undefined);
-    } catch {}
+  private async removeSocketListeners(): Promise<void> {
+    const previousSocket = this.socketInstance;
+    if (!previousSocket) return;
+    previousSocket.ev.removeAllListeners('creds.update');
+    previousSocket.ev.removeAllListeners('connection.update');
+    previousSocket.ev.removeAllListeners('messages.upsert');
     this.socketInstance = null;
+    try {
+      await previousSocket.end(undefined);
+    } catch (error: unknown) {
+      applicationLogger.warn(`Error closing previous WhatsApp socket during reconnect: ${error}`);
+    }
   }
 }
