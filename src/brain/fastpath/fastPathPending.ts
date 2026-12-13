@@ -255,6 +255,11 @@ export function detectPendingConfirmationAction(userMessageText: string): Pendin
       customNote = cleanedNote.length > 0 ? cleanedNote : undefined;
     }
 
+    const transferHints =
+      customNote && !customCategoryHint && !targetAccountHint
+        ? parseTransferAccountsHint(customNote)
+        : null;
+
     return {
       actionType: 'CONFIRM',
       targetScope,
@@ -264,6 +269,8 @@ export function detectPendingConfirmationAction(userMessageText: string): Pendin
       customTags,
       counterParty,
       targetAccountHint,
+      transferSourceAccountHint: transferHints?.sourceAccountHint,
+      transferDestinationAccountHint: transferHints?.destinationAccountHint,
       rawCustomInput: rawNote,
     };
   }

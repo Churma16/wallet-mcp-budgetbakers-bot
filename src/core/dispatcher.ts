@@ -17,7 +17,6 @@ import {
   FastPathTransactionHistoryAction,
   detectPendingConfirmationAction,
   detectReconciliationAction,
-  parseTransferAccountsHint,
 } from '../brain/index.js';
 import { FINANCIAL_ACTION_TYPES } from '../brain/constants.js';
 import { PendingTransactionService } from './pending.js';
@@ -791,36 +790,12 @@ export class MessageDispatcher {
                     targetScope: matchedPendingItem.ticketId,
                   };
                 } else if (!isConversationalInquiry(cleanedReplyText) && cleanedReplyText.length > 0) {
-                  const transferHints = parseTransferAccountsHint(cleanedReplyText);
-                  if (transferHints) {
-                    confirmationIntent = {
-                      actionType: 'CONFIRM',
-                      targetScope: matchedPendingItem.ticketId,
-                      transferSourceAccountHint: transferHints.sourceAccountHint,
-                      transferDestinationAccountHint: transferHints.destinationAccountHint,
-                      customNote: cleanedReplyText,
-                      rawCustomInput: cleanedReplyText,
-                    };
-                  } else {
-                    confirmationIntent = detectPendingConfirmationAction(
-                      `Ya ${matchedPendingItem.ticketId}: n: ${cleanedReplyText}`
-                    );
-                  }
+                  confirmationIntent = detectPendingConfirmationAction(
+                    `Ya ${matchedPendingItem.ticketId}: n: ${cleanedReplyText}`
+                  );
                 }
               } else if (confirmationIntent.targetScope === 'LATEST') {
                 confirmationIntent.targetScope = matchedPendingItem.ticketId;
-                if (
-                  confirmationIntent.actionType === 'CONFIRM' &&
-                  confirmationIntent.customNote &&
-                  !confirmationIntent.customCategoryHint &&
-                  !confirmationIntent.targetAccountHint
-                ) {
-                  const transferHints = parseTransferAccountsHint(confirmationIntent.customNote);
-                  if (transferHints) {
-                    confirmationIntent.transferSourceAccountHint = transferHints.sourceAccountHint;
-                    confirmationIntent.transferDestinationAccountHint = transferHints.destinationAccountHint;
-                  }
-                }
               }
             }
           }

@@ -812,6 +812,22 @@ describe('Pending Transaction Data Integrity and MCP Failure Recovery', () => {
       expect(parseTransferAccountsHint('makan siang di warteg')).toBeNull();
     });
 
+    it('detectPendingConfirmationAction populates transfer hints for non-swipe and numbered confirmations', async () => {
+      const { detectPendingConfirmationAction } = await import('../src/brain/fastpath/fastPathPending.js');
+
+      const latestTransfer = detectPendingConfirmationAction('ya tf mandiri ke jago');
+      expect(latestTransfer?.actionType).toBe('CONFIRM');
+      expect(latestTransfer?.targetScope).toBe('LATEST');
+      expect(latestTransfer?.transferSourceAccountHint).toBe('mandiri');
+      expect(latestTransfer?.transferDestinationAccountHint).toBe('jago');
+
+      const numberedTransfer = detectPendingConfirmationAction('ya #1 tf mandiri ke jago');
+      expect(numberedTransfer?.actionType).toBe('CONFIRM');
+      expect(numberedTransfer?.targetScope).toBe(1);
+      expect(numberedTransfer?.transferSourceAccountHint).toBe('mandiri');
+      expect(numberedTransfer?.transferDestinationAccountHint).toBe('jago');
+    });
+
     it('converts pending ticket to TRANSFER when both source and destination accounts exist in Wallet cache', async () => {
       const pendingService = new PendingTransactionService();
       const walletMcp = new MockWalletMcpClient();
