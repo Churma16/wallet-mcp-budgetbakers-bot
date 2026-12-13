@@ -39,10 +39,13 @@ JSON OUTPUT STRUCTURE:
 }`;
 }
 
-export function buildStatementPrompt(optionalCaption?: string): string {
+export function buildStatementPrompt(optionalCaption?: string, inheritedDate?: string): string {
   const trimmedCaption = optionalCaption?.trim();
   const captionNote = trimmedCaption
     ? `\nUser Context Caption:\n${wrapUntrustedPromptText('untrusted_user_text', trimmedCaption)}`
     : '';
-  return `Extract all bank/wallet transaction mutation rows from the attached screenshot(s).${captionNote}\nReturn the JSON object with the "mutations" array.`;
+  const inheritedDateNote = inheritedDate
+    ? `\nContinuation Context: This screenshot continues from the previous screenshot whose last visible transaction date was ${inheritedDate}. For any top rows whose section date header is scrolled off-screen above, inherit ${inheritedDate} instead of today's date.`
+    : '';
+  return `Extract all bank/wallet transaction mutation rows from the attached screenshot(s).${captionNote}${inheritedDateNote}\nReturn the JSON object with the "mutations" array.`;
 }
