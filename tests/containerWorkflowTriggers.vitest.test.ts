@@ -116,4 +116,18 @@ describe('container workflow manual GHCR promotions', () => {
     expect(workflowContent).toContain('cache-from: type=gha');
     expect(workflowContent).toContain('cache-to: type=gha,mode=max');
   });
+
+  it('supports manual pr channel builds with pr_number validation and pr-<number> tag', () => {
+    const workflowContent = getWorkflowContent();
+
+    expect(workflowContent).toContain("          - 'pr'");
+    expect(workflowContent).toContain('      pr_number:');
+    expect(workflowContent).toContain('if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then');
+    expect(workflowContent).toContain('"refs/pull/${PR_NUMBER}/head"');
+    expect(workflowContent).toContain('Checkout pull request revision');
+    expect(workflowContent).toContain('ref: refs/pull/${{ inputs.pr_number }}/head');
+    expect(workflowContent).toContain(
+      "type=raw,value=pr-${{ inputs.pr_number || '0' }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.channel == 'pr' }}"
+    );
+  });
 });
