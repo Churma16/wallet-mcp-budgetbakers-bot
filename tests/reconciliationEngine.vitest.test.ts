@@ -1307,6 +1307,59 @@ describe('Provider Statement Processing Coverage', () => {
     expect(mutations[0].counterParty).toBe('Grab');
   });
 
+  it('OpenAiCompatibleAiProvider.processStatementImages sends vision payload and parses extraction output', async () => {
+    const { OpenAiCompatibleAiProvider } = await import('../src/brain/providers/openAiProvider.js');
+    const provider = new OpenAiCompatibleAiProvider({
+      providerName: 'custom',
+      baseUrl: 'http://localhost:9999/v1',
+      apiKey: 'test-key',
+      primaryModelName: 'free-fast',
+    });
+
+    const emptyMutations = await provider.processStatementImages([], 'image/jpeg', 'test');
+    expect(emptyMutations).toEqual([]);
+
+    let capturedMessages: any[] = [];
+    let capturedOperation: string | undefined;
+    const attemptedModels: string[] = [];
+
+    (provider as any).executeChatCompletion = async (
+      messages: any[],
+      _desc: string,
+      _enforceJson: boolean,
+      _onFallback: any,
+      operation: string
+    ) => {
+      capturedMessages = messages;
+      capturedOperation = operation;
+      return {
+        responseText: JSON.stringify({
+          mutations: [
+            { date: '2026-12-13', amount: 37215, direction: 'DEBIT', counterParty: 'Grab* A-A6P4', note: 'Outgoing' },
+          ],
+        }),
+        tokenUsage: { promptTokens: 100, candidatesTokens: 20, totalTokens: 120 },
+      };
+    };
+
+    const mutations = await provider.processStatementImages(
+      [Buffer.from('img-bytes')],
+      'image/png',
+      'Jago Expense',
+      { onModelAttempt: (m) => attemptedModels.push(m) }
+    );
+
+    expect(attemptedModels).toEqual(['free-fast']);
+    expect(capturedOperation).toBe('statement_ocr');
+    expect(capturedMessages[1].content[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/png;base64,${Buffer.from('img-bytes').toString('base64')}` },
+    });
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0].amount).toBe(37215);
+    expect(mutations[0].counterParty).toBe('Grab* A-A6P4');
+  });
+
   it('formats card when all transactions matched 100% and previews >4 items', () => {
     const comparisonResult = {
       targetAccountId: 'acc-jago',
