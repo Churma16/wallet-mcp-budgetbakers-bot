@@ -1419,6 +1419,8 @@ describe('Provider Statement Processing Coverage', () => {
     expect(payloads).toHaveLength(2);
     expect(payloads[0].messages[1].content).toHaveLength(2);
     expect(payloads[1].messages[1].content).toHaveLength(2);
+    expect(payloads[0].messages[1].content[0].text).not.toContain('Continuation Context:');
+    expect(payloads[1].messages[1].content[0].text).toContain('2026-12-12');
     expect(mutations).toHaveLength(3);
     expect(mutations.map((m) => m.amount)).toEqual([37215, 55700, 22250]);
     expect(new Set(mutations.map((m) => m.id)).size).toBe(3);
