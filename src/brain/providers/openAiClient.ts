@@ -132,7 +132,7 @@ export async function executeChatCompletionWithFallback(
         model: currentCandidateModel,
         messages,
         temperature: 0.1,
-        max_tokens: 2048,
+        max_tokens: 8192,
       };
 
       if (enforceJsonResponseFormat) {
