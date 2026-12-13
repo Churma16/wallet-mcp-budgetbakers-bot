@@ -288,6 +288,8 @@ export interface PendingConfirmationIntent {
   customTags?: string[];
   counterParty?: string;
   targetAccountHint?: string;
+  transferSourceAccountHint?: string;
+  transferDestinationAccountHint?: string;
   rawCustomInput?: string;
 }
 
