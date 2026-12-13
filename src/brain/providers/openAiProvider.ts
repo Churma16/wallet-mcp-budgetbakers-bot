@@ -15,6 +15,12 @@ import {
   AiProcessingExecutionOptions,
   ModelFallbackProgressCallback,
 } from '../types.js';
+import type { BankMutationItem } from '../../core/reconciliation/types.js';
+import {
+  buildStatementSystemInstruction,
+  buildStatementPrompt,
+} from '../prompts/promptStatementTemplate.js';
+import { parseStatementExtractionResponse } from '../parsers/statementParser.js';
 import {
   isAiResponseParseError,
   parseClarificationQuestionResponse,
@@ -114,7 +120,8 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
     requestContextDescription?: string,
     enforceJsonResponseFormat: boolean = true,
     onFallbackAttempt?: ModelFallbackProgressCallback,
-    operation?: string
+    operation?: string,
+    executionOptions?: Pick<AiProcessingExecutionOptions, 'onModelAttempt' | 'onModelResolved'>
   ) {
     return executeChatCompletionWithFallback(
       this.httpClient,
@@ -125,7 +132,8 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
       requestContextDescription,
       enforceJsonResponseFormat,
       onFallbackAttempt,
-      operation
+      operation,
+      executionOptions
     );
   }
 
@@ -227,6 +235,42 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
       }
       throw visionError;
     }
+  }
+
+  public async processStatementImages(
+    imageBuffers: Buffer[],
+    mimeType: string,
+    optionalCaption: string,
+    options?: AiProcessingExecutionOptions
+  ): Promise<BankMutationItem[]> {
+    if (imageBuffers.length === 0) {
+      return [];
+    }
+
+    const resolvedMimeType = mimeType || 'image/jpeg';
+    const contentParts: Array<Record<string, unknown>> = [
+      { type: 'text', text: buildStatementPrompt(optionalCaption) },
+      ...imageBuffers.map((buffer) => ({
+        type: 'image_url',
+        image_url: { url: `data:${resolvedMimeType};base64,${buffer.toString('base64')}` },
+      })),
+    ];
+
+    const messages = [
+      { role: 'system', content: buildStatementSystemInstruction() },
+      { role: 'user', content: contentParts },
+    ];
+
+    const result = await this.executeChatCompletion(
+      messages,
+      `Statement extraction (${imageBuffers.length} images, caption: "${optionalCaption}")`,
+      true,
+      options?.onFallback,
+      'statement_ocr',
+      options
+    );
+
+    return parseStatementExtractionResponse(result.responseText);
   }
 
   public async processEmailTransactionMessage(
