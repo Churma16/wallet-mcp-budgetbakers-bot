@@ -789,4 +789,145 @@ describe('Pending Transaction Data Integrity and MCP Failure Recovery', () => {
     });
   });
 
+  describe('Transfer detection on pending confirmation replies', () => {
+    it('parseTransferAccountsHint parses tf and transfer patterns with arrow or ke/to', async () => {
+      const { parseTransferAccountsHint } = await import('../src/brain/fastpath/fastPathPending.js');
+
+      expect(parseTransferAccountsHint('Transfer mandiri ke jago expenses')).toEqual({
+        sourceAccountHint: 'mandiri',
+        destinationAccountHint: 'jago expenses',
+      });
+      expect(parseTransferAccountsHint('tf dari bca -> jago')).toEqual({
+        sourceAccountHint: 'bca',
+        destinationAccountHint: 'jago',
+      });
+      expect(parseTransferAccountsHint('makan siang di warteg')).toBeNull();
+    });
+
+    it('converts pending ticket to TRANSFER when both source and destination accounts exist in Wallet cache', async () => {
+      const pendingService = new PendingTransactionService();
+      const walletMcp = new MockWalletMcpClient();
+      const messaging = new MockMessagingGateway();
+      const mockCache = {
+        getAccounts: () => [
+          { id: 'acc-mandiri', name: 'Mandiri', currency: 'IDR' },
+          { id: 'acc-jago', name: 'Jago Expense', currency: 'IDR' },
+        ],
+        getCategories: () => [
+          { id: 'cat-umum', name: 'Umum' },
+        ],
+      };
+
+      const capturedRecords: any[] = [];
+      walletMcp.createRecords = async (records: any[]) => {
+        capturedRecords.push(...records);
+        return { summary: { total: 1, succeeded: 1, failed: 0 }, results: [{ inputIndex: 0, success: true, id: 'rec-tf-1' }] };
+      };
+
+      const handler = new PendingActionHandler(
+        pendingService,
+        walletMcp as any,
+        messaging as any,
+        () => null,
+        mockCache as any
+      );
+
+      pendingService.addPendingTransaction({
+        transactionType: 'INCOME',
+        matchedAccountId: 'acc-jago',
+        accountNameHint: 'Jago Expense',
+        amount: 1000000,
+        currency: 'IDR',
+        recordDate: '2026-12-07T12:00:00.000Z',
+        counterParty: 'FATHAN MUHAMMAD FAQI',
+        matchedCategoryId: 'cat-umum',
+        matchedCategoryName: 'Umum',
+      });
+
+      const handled = await handler.handlePendingAction(
+        createMockEvent('msg-tf'),
+        {
+          actionType: 'CONFIRM',
+          targetScope: 1,
+          transferSourceAccountHint: 'mandiri',
+          transferDestinationAccountHint: 'jago expenses',
+          customNote: 'Transfer mandiri ke jago expenses',
+          rawCustomInput: 'Transfer mandiri ke jago expenses',
+        },
+        Date.now()
+      );
+
+      expect(handled).toBe(true);
+      expect(capturedRecords).toHaveLength(1);
+      expect(capturedRecords[0].accountId).toBe('acc-mandiri');
+      expect(capturedRecords[0].amount).toBe(-1000000);
+      expect(capturedRecords[0].categoryId).toBeUndefined();
+      expect(capturedRecords[0].transfer).toEqual({
+        pairingMode: 'new',
+        accountId: 'acc-jago',
+      });
+      expect(messaging.messages[0].content).toContain('Mandiri');
+      expect(messaging.messages[0].content).toContain('Jago Expense');
+    });
+
+    it('falls back to normal income/expense note when one account is not in Wallet cache', async () => {
+      const pendingService = new PendingTransactionService();
+      const walletMcp = new MockWalletMcpClient();
+      const messaging = new MockMessagingGateway();
+      const mockCache = {
+        getAccounts: () => [
+          { id: 'acc-jago', name: 'Jago Expense', currency: 'IDR' },
+        ],
+        getCategories: () => [
+          { id: 'cat-umum', name: 'Umum' },
+        ],
+      };
+
+      const capturedRecords: any[] = [];
+      walletMcp.createRecords = async (records: any[]) => {
+        capturedRecords.push(...records);
+        return { summary: { total: 1, succeeded: 1, failed: 0 }, results: [{ inputIndex: 0, success: true, id: 'rec-inc-1' }] };
+      };
+
+      const handler = new PendingActionHandler(
+        pendingService,
+        walletMcp as any,
+        messaging as any,
+        () => null,
+        mockCache as any
+      );
+
+      pendingService.addPendingTransaction({
+        transactionType: 'INCOME',
+        matchedAccountId: 'acc-jago',
+        accountNameHint: 'Jago Expense',
+        amount: 500000,
+        currency: 'IDR',
+        recordDate: '2026-12-07T12:00:00.000Z',
+        counterParty: 'FATHAN',
+        matchedCategoryId: 'cat-umum',
+        matchedCategoryName: 'Umum',
+      });
+
+      const handled = await handler.handlePendingAction(
+        createMockEvent('msg-non-tf'),
+        {
+          actionType: 'CONFIRM',
+          targetScope: 1,
+          transferSourceAccountHint: 'fathan',
+          transferDestinationAccountHint: 'jago expense',
+          customNote: 'Transfer fathan ke jago expense',
+          rawCustomInput: 'Transfer fathan ke jago expense',
+        },
+        Date.now()
+      );
+
+      expect(handled).toBe(true);
+      expect(capturedRecords).toHaveLength(1);
+      expect(capturedRecords[0].transfer).toBeUndefined();
+      expect(capturedRecords[0].amount).toBe(500000);
+      expect(capturedRecords[0].categoryId).toBe('cat-umum');
+    });
+  });
+
 });

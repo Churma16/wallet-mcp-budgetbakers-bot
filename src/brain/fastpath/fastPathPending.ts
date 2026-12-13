@@ -5,6 +5,30 @@ import {
   ReconciliationIntent,
 } from '../types.js';
 
+/**
+ * Parses transfer source and destination account hints from texts such as
+ * "tf mandiri ke jago" or "transfer dari mandiri -> jago expense".
+ */
+export function parseTransferAccountsHint(
+  text: string
+): { sourceAccountHint: string; destinationAccountHint: string } | null {
+  if (!text || typeof text !== 'string') {
+    return null;
+  }
+  const match = text
+    .trim()
+    .match(/^(?:tf|transfer)\s+(?:dari\s+)?(.+?)\s*(?:ke|to|->|=>)\s*(.+?)$/i);
+  if (!match) {
+    return null;
+  }
+  const sourceAccountHint = match[1].trim();
+  const destinationAccountHint = match[2].trim();
+  if (!sourceAccountHint || !destinationAccountHint) {
+    return null;
+  }
+  return { sourceAccountHint, destinationAccountHint };
+}
+
 export function detectPendingConfirmationAction(userMessageText: string): PendingConfirmationIntent | null {
   if (!userMessageText || typeof userMessageText !== 'string') {
     return null;

@@ -14,6 +14,7 @@ import { EmailListenerService } from '../../email/index.js';
 import {
   PendingConfirmationIntent,
   ReconciliationIntent,
+  resolveSemanticAccountHint,
 } from '../../brain/index.js';
 import type { CreateRecordInputPayload } from '../../wallet/index.js';
 import {
@@ -105,12 +106,50 @@ export class PendingActionHandler {
     let effectiveCustomNote = confirmationIntent.customNote;
     let effectiveCustomTags = confirmationIntent.customTags;
 
+    let resolvedAsTransfer = false;
+    if (
+      this.walletCacheService &&
+      confirmationIntent.transferSourceAccountHint &&
+      confirmationIntent.transferDestinationAccountHint
+    ) {
+      const cachedAccounts = this.walletCacheService.getAccounts();
+      const sourceResolution = resolveSemanticAccountHint(
+        confirmationIntent.transferSourceAccountHint,
+        cachedAccounts
+      );
+      const destResolution = resolveSemanticAccountHint(
+        confirmationIntent.transferDestinationAccountHint,
+        cachedAccounts
+      );
+      if (
+        sourceResolution.status === 'RESOLVED' &&
+        destResolution.status === 'RESOLVED' &&
+        sourceResolution.id !== destResolution.id
+      ) {
+        resolvedAsTransfer = true;
+        effectiveCustomNote = undefined;
+        for (const item of itemsToRecord) {
+          item.transactionType = 'TRANSFER';
+          item.matchedAccountId = sourceResolution.id;
+          item.accountNameHint = sourceResolution.name;
+          item.bankDisplayName = sourceResolution.name;
+          item.matchedDestinationAccountId = destResolution.id;
+          item.destinationAccountNameHint = destResolution.name;
+          item.matchedCategoryId = undefined;
+          item.matchedCategoryName = undefined;
+          item.transfer = undefined;
+          item.note = `Transfer ${sourceResolution.name} ke ${destResolution.name}`;
+        }
+      }
+    }
+
     const isAutoCategoryRequested = Boolean(
       confirmationIntent.isAutoCategory ||
       isAutoCategoryToken(confirmationIntent.customCategoryHint)
     );
 
     if (
+      !resolvedAsTransfer &&
       this.walletCacheService &&
       (isAutoCategoryRequested ||
         confirmationIntent.customCategoryId ||

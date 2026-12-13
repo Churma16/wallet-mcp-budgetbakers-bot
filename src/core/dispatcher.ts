@@ -18,6 +18,7 @@ import {
   detectPendingConfirmationAction,
   detectReconciliationAction,
 } from '../brain/index.js';
+import { parseTransferAccountsHint } from '../brain/fastpath/fastPathPending.js';
 import { FINANCIAL_ACTION_TYPES } from '../brain/constants.js';
 import { PendingTransactionService } from './pending.js';
 import { PendingActionHandler } from './handlers/pendingHandler.js';
@@ -790,9 +791,21 @@ export class MessageDispatcher {
                     targetScope: matchedPendingItem.ticketId,
                   };
                 } else if (!isConversationalInquiry(cleanedReplyText) && cleanedReplyText.length > 0) {
-                  confirmationIntent = detectPendingConfirmationAction(
-                    `Ya ${matchedPendingItem.ticketId}: n: ${cleanedReplyText}`
-                  );
+                  const transferHints = parseTransferAccountsHint(cleanedReplyText);
+                  if (transferHints) {
+                    confirmationIntent = {
+                      actionType: 'CONFIRM',
+                      targetScope: matchedPendingItem.ticketId,
+                      transferSourceAccountHint: transferHints.sourceAccountHint,
+                      transferDestinationAccountHint: transferHints.destinationAccountHint,
+                      customNote: cleanedReplyText,
+                      rawCustomInput: cleanedReplyText,
+                    };
+                  } else {
+                    confirmationIntent = detectPendingConfirmationAction(
+                      `Ya ${matchedPendingItem.ticketId}: n: ${cleanedReplyText}`
+                    );
+                  }
                 }
               } else if (confirmationIntent.targetScope === 'LATEST') {
                 confirmationIntent.targetScope = matchedPendingItem.ticketId;
