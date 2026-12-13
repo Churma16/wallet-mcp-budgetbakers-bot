@@ -1393,6 +1393,13 @@ describe('Provider Statement Processing Coverage', () => {
                         direction: 'DEBIT',
                         counterParty: callIndex === 0 ? 'Grab 1' : 'Grab 2',
                       },
+                      {
+                        date: '2026-12-12',
+                        amount: 55700,
+                        direction: 'DEBIT',
+                        counterParty: 'Grab Overlap',
+                        note: 'Outgoing',
+                      },
                     ],
                   }),
                 },
@@ -1412,9 +1419,9 @@ describe('Provider Statement Processing Coverage', () => {
     expect(payloads).toHaveLength(2);
     expect(payloads[0].messages[1].content).toHaveLength(2);
     expect(payloads[1].messages[1].content).toHaveLength(2);
-    expect(mutations).toHaveLength(2);
-    expect(mutations.map((m) => m.amount)).toEqual([37215, 22250]);
-    expect(mutations[0].id).not.toBe(mutations[1].id);
+    expect(mutations).toHaveLength(3);
+    expect(mutations.map((m) => m.amount)).toEqual([37215, 55700, 22250]);
+    expect(new Set(mutations.map((m) => m.id)).size).toBe(3);
   });
 
   it('formats card when all transactions matched 100% and previews >4 items', () => {

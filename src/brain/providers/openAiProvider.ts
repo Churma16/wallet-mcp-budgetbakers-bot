@@ -250,6 +250,7 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
     const resolvedMimeType = mimeType || 'image/jpeg';
     const systemInstruction = buildStatementSystemInstruction();
     const promptText = buildStatementPrompt(optionalCaption);
+    const seenFingerprints = new Set<string>();
     const allMutations: BankMutationItem[] = [];
 
     for (let i = 0; i < imageBuffers.length; i++) {
@@ -276,7 +277,7 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
         options
       );
 
-      const parsed = parseStatementExtractionResponse(result.responseText);
+      const parsed = parseStatementExtractionResponse(result.responseText, seenFingerprints);
       for (const mutation of parsed) {
         allMutations.push(
           imageBuffers.length > 1 ? { ...mutation, id: `${mutation.id}_${i}` } : mutation
