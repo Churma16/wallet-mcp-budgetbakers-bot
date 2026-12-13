@@ -120,7 +120,8 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
     requestContextDescription?: string,
     enforceJsonResponseFormat: boolean = true,
     onFallbackAttempt?: ModelFallbackProgressCallback,
-    operation?: string
+    operation?: string,
+    executionOptions?: Pick<AiProcessingExecutionOptions, 'onModelAttempt' | 'onModelResolved'>
   ) {
     return executeChatCompletionWithFallback(
       this.httpClient,
@@ -131,7 +132,8 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
       requestContextDescription,
       enforceJsonResponseFormat,
       onFallbackAttempt,
-      operation
+      operation,
+      executionOptions
     );
   }
 
@@ -245,8 +247,6 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
       return [];
     }
 
-    options?.onModelAttempt?.(this.getPrimaryModel());
-
     const resolvedMimeType = mimeType || 'image/jpeg';
     const contentParts: Array<Record<string, unknown>> = [
       { type: 'text', text: buildStatementPrompt(optionalCaption) },
@@ -266,7 +266,8 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
       `Statement extraction (${imageBuffers.length} images, caption: "${optionalCaption}")`,
       true,
       options?.onFallback,
-      'statement_ocr'
+      'statement_ocr',
+      options
     );
 
     return parseStatementExtractionResponse(result.responseText);

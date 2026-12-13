@@ -1,6 +1,6 @@
 import axios, { AxiosInstance } from 'axios';
 import { CategoryContextService } from '../category/categoryContext.js';
-import { ModelFallbackProgressCallback, TokenUsageStatistics } from '../types.js';
+import { AiProcessingExecutionOptions, ModelFallbackProgressCallback, TokenUsageStatistics } from '../types.js';
 import { applicationLogger, formatConciseErrorMessage } from '../../lib/logger.js';
 import { isRecoverableModelExecutionError } from './providerWorkflow.js';
 import { PrometheusMetricsRegistry, AiTraceBuffer, extractDecisionSummary } from '../../observability/index.js';
@@ -95,12 +95,16 @@ export async function executeChatCompletionWithFallback(
   requestContextDescription?: string,
   enforceJsonResponseFormat: boolean = true,
   onFallbackAttempt?: ModelFallbackProgressCallback,
-  operation: string = 'unknown'
+  operation: string = 'unknown',
+  executionOptions?: Pick<AiProcessingExecutionOptions, 'onModelAttempt' | 'onModelResolved'>
 ): Promise<GenerationExecutionResult> {
   let lastEncounteredError: unknown = null;
 
   for (let modelIndex = 0; modelIndex < candidateModelList.length; modelIndex++) {
     const currentCandidateModel = candidateModelList[modelIndex];
+    if (modelIndex === 0) {
+      executionOptions?.onModelAttempt?.(currentCandidateModel);
+    }
     const startExecutionTimestamp = Date.now();
 
     applicationLogger.fileDetail('ai', `Dispatched ${providerName} Request [${currentCandidateModel}]`, {
@@ -162,7 +166,8 @@ export async function executeChatCompletionWithFallback(
             requestContextDescription,
             false,
             onFallbackAttempt,
-            operation
+            operation,
+            executionOptions
           );
         }
         throw postError;
@@ -223,6 +228,7 @@ export async function executeChatCompletionWithFallback(
         rawResponse: rawContent,
       });
 
+      executionOptions?.onModelResolved?.(currentCandidateModel);
       return { responseText: rawContent, tokenUsage };
     } catch (error: any) {
       lastEncounteredError = error;

@@ -1319,39 +1319,45 @@ describe('Provider Statement Processing Coverage', () => {
     const emptyMutations = await provider.processStatementImages([], 'image/jpeg', 'test');
     expect(emptyMutations).toEqual([]);
 
-    let capturedMessages: any[] = [];
-    let capturedOperation: string | undefined;
+    let capturedPayload: any;
     const attemptedModels: string[] = [];
+    const resolvedModels: string[] = [];
 
-    (provider as any).executeChatCompletion = async (
-      messages: any[],
-      _desc: string,
-      _enforceJson: boolean,
-      _onFallback: any,
-      operation: string
-    ) => {
-      capturedMessages = messages;
-      capturedOperation = operation;
-      return {
-        responseText: JSON.stringify({
-          mutations: [
-            { date: '2026-12-13', amount: 37215, direction: 'DEBIT', counterParty: 'Grab* A-A6P4', note: 'Outgoing' },
-          ],
-        }),
-        tokenUsage: { promptTokens: 100, candidatesTokens: 20, totalTokens: 120 },
-      };
+    (provider as any).httpClient = {
+      post: async (_url: string, payload: any) => {
+        capturedPayload = payload;
+        return {
+          data: {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    mutations: [
+                      { date: '2026-12-13', amount: 37215, direction: 'DEBIT', counterParty: 'Grab* A-A6P4', note: 'Outgoing' },
+                    ],
+                  }),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+          },
+        };
+      },
     };
 
     const mutations = await provider.processStatementImages(
       [Buffer.from('img-bytes')],
       'image/png',
       'Jago Expense',
-      { onModelAttempt: (m) => attemptedModels.push(m) }
+      {
+        onModelAttempt: (m) => attemptedModels.push(m),
+        onModelResolved: (m) => resolvedModels.push(m),
+      }
     );
 
     expect(attemptedModels).toEqual(['free-fast']);
-    expect(capturedOperation).toBe('statement_ocr');
-    expect(capturedMessages[1].content[1]).toEqual({
+    expect(resolvedModels).toEqual(['free-fast']);
+    expect(capturedPayload.messages[1].content[1]).toEqual({
       type: 'image_url',
       image_url: { url: `data:image/png;base64,${Buffer.from('img-bytes').toString('base64')}` },
     });
