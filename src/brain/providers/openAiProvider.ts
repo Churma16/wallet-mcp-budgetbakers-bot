@@ -248,29 +248,44 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
     }
 
     const resolvedMimeType = mimeType || 'image/jpeg';
-    const contentParts: Array<Record<string, unknown>> = [
-      { type: 'text', text: buildStatementPrompt(optionalCaption) },
-      ...imageBuffers.map((buffer) => ({
-        type: 'image_url',
-        image_url: { url: `data:${resolvedMimeType};base64,${buffer.toString('base64')}` },
-      })),
-    ];
+    const systemInstruction = buildStatementSystemInstruction();
+    const promptText = buildStatementPrompt(optionalCaption);
+    const seenFingerprints = new Set<string>();
+    const allMutations: BankMutationItem[] = [];
 
-    const messages = [
-      { role: 'system', content: buildStatementSystemInstruction() },
-      { role: 'user', content: contentParts },
-    ];
+    for (let i = 0; i < imageBuffers.length; i++) {
+      const messages = [
+        { role: 'system', content: systemInstruction },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: promptText },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${resolvedMimeType};base64,${imageBuffers[i].toString('base64')}` },
+            },
+          ],
+        },
+      ];
 
-    const result = await this.executeChatCompletion(
-      messages,
-      `Statement extraction (${imageBuffers.length} images, caption: "${optionalCaption}")`,
-      true,
-      options?.onFallback,
-      'statement_ocr',
-      options
-    );
+      const result = await this.executeChatCompletion(
+        messages,
+        `Statement extraction (image ${i + 1}/${imageBuffers.length}, caption: "${optionalCaption}")`,
+        true,
+        options?.onFallback,
+        'statement_ocr',
+        options
+      );
 
-    return parseStatementExtractionResponse(result.responseText);
+      const parsed = parseStatementExtractionResponse(result.responseText, seenFingerprints);
+      for (const mutation of parsed) {
+        allMutations.push(
+          imageBuffers.length > 1 ? { ...mutation, id: `${mutation.id}_${i}` } : mutation
+        );
+      }
+    }
+
+    return allMutations;
   }
 
   public async processEmailTransactionMessage(

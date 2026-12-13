@@ -39,7 +39,10 @@ export function extractPositiveAmount(rawAmount: unknown): number {
  * Parses and sanitizes raw LLM output from statement vision extraction into strongly-typed BankMutationItem[].
  * Also performs automatic deduplication for overlapping rows across multi-screenshot albums.
  */
-export function parseStatementExtractionResponse(rawText: string): BankMutationItem[] {
+export function parseStatementExtractionResponse(
+  rawText: string,
+  seenFingerprints: Set<string> = new Set<string>()
+): BankMutationItem[] {
   let cleanText = rawText.trim();
 
   // Strip markdown code fences if present
@@ -75,7 +78,6 @@ export function parseStatementExtractionResponse(rawText: string): BankMutationI
     return [];
   }
 
-  const seenFingerprints = new Set<string>();
   const sanitizedList: BankMutationItem[] = [];
 
   for (let index = 0; index < parsed.mutations.length; index++) {
