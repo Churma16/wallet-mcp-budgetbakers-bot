@@ -1366,6 +1366,57 @@ describe('Provider Statement Processing Coverage', () => {
     expect(mutations[0].counterParty).toBe('Grab* A-A6P4');
   });
 
+  it('OpenAiCompatibleAiProvider.processStatementImages processes multi-image batches one image per request with unique IDs', async () => {
+    const { OpenAiCompatibleAiProvider } = await import('../src/brain/providers/openAiProvider.js');
+    const provider = new OpenAiCompatibleAiProvider({
+      providerName: 'custom',
+      baseUrl: 'http://localhost:9999/v1',
+      apiKey: 'test-key',
+      primaryModelName: 'free-fast',
+    });
+
+    const payloads: any[] = [];
+    (provider as any).httpClient = {
+      post: async (_url: string, payload: any) => {
+        const callIndex = payloads.length;
+        payloads.push(payload);
+        return {
+          data: {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    mutations: [
+                      {
+                        date: '2026-12-13',
+                        amount: callIndex === 0 ? 37215 : 22250,
+                        direction: 'DEBIT',
+                        counterParty: callIndex === 0 ? 'Grab 1' : 'Grab 2',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+        };
+      },
+    };
+
+    const mutations = await provider.processStatementImages(
+      [Buffer.from('img-1'), Buffer.from('img-2')],
+      'image/jpeg',
+      'Jago Expense'
+    );
+
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0].messages[1].content).toHaveLength(2);
+    expect(payloads[1].messages[1].content).toHaveLength(2);
+    expect(mutations).toHaveLength(2);
+    expect(mutations.map((m) => m.amount)).toEqual([37215, 22250]);
+    expect(mutations[0].id).not.toBe(mutations[1].id);
+  });
+
   it('formats card when all transactions matched 100% and previews >4 items', () => {
     const comparisonResult = {
       targetAccountId: 'acc-jago',
