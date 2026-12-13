@@ -499,6 +499,89 @@ describe('Per-Bubble Queue Confirmation & Swipe-Reply Edit', () => {
       expect(mockMcpClient.createRecords).toHaveBeenCalledTimes(1);
     });
 
+    it('handles swipe-reply with "Transfer ..." or "ya tf ..." between two Wallet accounts as TRANSFER', async () => {
+      const gateway = new MockMessagingGateway();
+      const pendingService = new PendingTransactionService();
+      const mockMcpClient = {
+        createRecords: vi.fn().mockResolvedValue({
+          summary: { total: 1, succeeded: 1, failed: 0 },
+          results: [{ id: 'rec-tf-1', success: true }],
+        }),
+      };
+      const mockCache = {
+        getAccounts: () => [
+          { id: 'acc-mandiri', name: 'Mandiri', currency: 'IDR' },
+          { id: 'acc-jago', name: 'Jago Expense', currency: 'IDR' },
+        ],
+        getCategories: () => [{ id: 'cat-umum', name: 'Umum' }],
+      };
+
+      const context = createTestAppContext({
+        gateway: gateway as any,
+        pending: pendingService,
+        wallet: {
+          client: mockMcpClient as any,
+          cache: mockCache as any,
+          recordPreparation: { prepareRecordsForDispatch: async (records: any) => records } as any,
+        },
+      });
+      const dispatcher = new MessageDispatcher(context);
+
+      const item1 = pendingService.addPendingTransaction({
+        sourceType: 'EMAIL',
+        bankDisplayName: 'Jago Expense',
+        amount: 1000000,
+        currency: 'IDR',
+        transactionType: 'INCOME',
+        accountNameHint: 'Jago Expense',
+        matchedAccountId: 'acc-jago',
+        matchedCategoryName: 'Umum',
+        recordDate: new Date().toISOString(),
+      });
+      pendingService.updateNotificationMessageIds(item1.ticketId, { telegram: 'msg_tf_1' });
+
+      await dispatcher.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: '12345678',
+        senderIdentifier: 'user_1',
+        messageType: 'text',
+        textPayload: 'Transfer mandiri ke jago expenses',
+        replyToMessageId: 'msg_tf_1',
+      });
+
+      const item2 = pendingService.addPendingTransaction({
+        sourceType: 'EMAIL',
+        bankDisplayName: 'Jago Expense',
+        amount: 500000,
+        currency: 'IDR',
+        transactionType: 'INCOME',
+        accountNameHint: 'Jago Expense',
+        matchedAccountId: 'acc-jago',
+        matchedCategoryName: 'Umum',
+        recordDate: new Date().toISOString(),
+      });
+      pendingService.updateNotificationMessageIds(item2.ticketId, { telegram: 'msg_tf_2' });
+
+      await dispatcher.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: '12345678',
+        senderIdentifier: 'user_1',
+        messageType: 'text',
+        textPayload: 'ya tf mandiri ke jago',
+        replyToMessageId: 'msg_tf_2',
+      });
+
+      expect(mockMcpClient.createRecords).toHaveBeenCalledTimes(2);
+      expect(mockMcpClient.createRecords.mock.calls[0][0][0].transfer).toEqual({
+        pairingMode: 'new',
+        accountId: 'acc-jago',
+      });
+      expect(mockMcpClient.createRecords.mock.calls[1][0][0].transfer).toEqual({
+        pairingMode: 'new',
+        accountId: 'acc-jago',
+      });
+    });
+
     it('handles swipe-reply starting with "e " or "edit " and strips prefix cleanly', async () => {
       const gateway = new MockMessagingGateway();
       const pendingService = new PendingTransactionService();

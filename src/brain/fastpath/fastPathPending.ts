@@ -17,7 +17,7 @@ export function parseTransferAccountsHint(
   }
   const match = text
     .trim()
-    .match(/^(?:tf|transfer)\s+(?:dari\s+)?(.+?)\s*(?:ke|to|->|=>)\s*(.+?)$/i);
+    .match(/^(?:tf|transfer)\s+(?:dari\s+)?(.+?)(?:\s+(?:ke|to)\s+|\s*(?:->|=>)\s*)(.+?)$/i);
   if (!match) {
     return null;
   }

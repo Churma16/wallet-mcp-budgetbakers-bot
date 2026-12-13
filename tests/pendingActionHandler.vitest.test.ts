@@ -801,6 +801,14 @@ describe('Pending Transaction Data Integrity and MCP Failure Recovery', () => {
         sourceAccountHint: 'bca',
         destinationAccountHint: 'jago',
       });
+      expect(parseTransferAccountsHint('tf rekening bca ke mandiri')).toEqual({
+        sourceAccountHint: 'rekening bca',
+        destinationAccountHint: 'mandiri',
+      });
+      expect(parseTransferAccountsHint('tf kantong jago ke mandiri')).toEqual({
+        sourceAccountHint: 'kantong jago',
+        destinationAccountHint: 'mandiri',
+      });
       expect(parseTransferAccountsHint('makan siang di warteg')).toBeNull();
     });
 

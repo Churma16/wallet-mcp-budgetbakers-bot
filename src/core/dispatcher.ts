@@ -17,8 +17,8 @@ import {
   FastPathTransactionHistoryAction,
   detectPendingConfirmationAction,
   detectReconciliationAction,
+  parseTransferAccountsHint,
 } from '../brain/index.js';
-import { parseTransferAccountsHint } from '../brain/fastpath/fastPathPending.js';
 import { FINANCIAL_ACTION_TYPES } from '../brain/constants.js';
 import { PendingTransactionService } from './pending.js';
 import { PendingActionHandler } from './handlers/pendingHandler.js';
@@ -809,6 +809,18 @@ export class MessageDispatcher {
                 }
               } else if (confirmationIntent.targetScope === 'LATEST') {
                 confirmationIntent.targetScope = matchedPendingItem.ticketId;
+                if (
+                  confirmationIntent.actionType === 'CONFIRM' &&
+                  confirmationIntent.customNote &&
+                  !confirmationIntent.customCategoryHint &&
+                  !confirmationIntent.targetAccountHint
+                ) {
+                  const transferHints = parseTransferAccountsHint(confirmationIntent.customNote);
+                  if (transferHints) {
+                    confirmationIntent.transferSourceAccountHint = transferHints.sourceAccountHint;
+                    confirmationIntent.transferDestinationAccountHint = transferHints.destinationAccountHint;
+                  }
+                }
               }
             }
           }
