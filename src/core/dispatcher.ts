@@ -370,23 +370,20 @@ export class MessageDispatcher {
 
     await this.context.gateway.sendTypingPresence(event.channel, event.chatIdentifier);
 
-    const primaryModel =
-      typeof this.context.brain?.provider?.getPrimaryModel === 'function'
-        ? this.context.brain.provider.getPrimaryModel()
-        : undefined;
-
     const fallbackTracker = new ModelFallbackProgressTracker({
       gateway: this.context.gateway,
       channel: event.channel,
       chatIdentifier: event.chatIdentifier,
-      primaryModel,
     });
     fallbackTracker.start();
 
     try {
       // 0. Explicit /reconciliation statement audit command
       if (isReconciliationCommand(event.textPayload)) {
-        const handledRecon = await this.reconciliationHandler.handleReconciliationRequest(event);
+        const handledRecon = await this.reconciliationHandler.handleReconciliationRequest(
+          event,
+          { onBeforeReconciliation: () => fallbackTracker.cleanup() }
+        );
         if (handledRecon) {
           return;
         }
@@ -675,6 +672,7 @@ export class MessageDispatcher {
                 : `${durationMinutes} ${dictionary.languageCode === 'en' ? 'minutes' : 'menit'}`
               : `${durationMinutes} ${dictionary.languageCode === 'en' ? 'minutes' : 'menit'}`;
 
+          await fallbackTracker.cleanup();
           const startMsg =
             dictionary.languageCode === 'en'
               ? `⏳ *Starting inbound rescan (last ${durationLabel})...*`
@@ -861,6 +859,12 @@ export class MessageDispatcher {
       // 6. AI Intent Analysis
       const cachedAccounts = this.context.wallet.cache.getAccounts();
       const cachedCategories = this.context.wallet.cache.getCategories();
+
+      const primaryModel =
+        typeof this.context.brain?.provider?.getPrimaryModel === 'function'
+          ? this.context.brain.provider.getPrimaryModel()
+          : undefined;
+      fallbackTracker.setPrimaryModel(primaryModel);
 
       let extractedIntent: ExtractedFinancialIntent;
 
@@ -1214,7 +1218,7 @@ export class MessageDispatcher {
     event: IncomingUserMessageEvent,
     processingStartTimestamp: number,
     requestReferenceInstant: Date,
-    sharedTracker?: ModelFallbackProgressTracker
+    fallbackTracker: ModelFallbackProgressTracker
   ): Promise<boolean> {
     if (!event.replyToMessageId || !event.imageBuffer) {
       return false;
@@ -1266,20 +1270,11 @@ export class MessageDispatcher {
 
     const cachedAccounts = this.context.wallet.cache.getAccounts();
     const cachedCategories = this.context.wallet.cache.getCategories();
-    const primaryModel = this.context.config.geminiModel || this.context.config.aiModel;
-
-    const ownsTracker = !sharedTracker;
-    const fallbackTracker =
-      sharedTracker ??
-      new ModelFallbackProgressTracker({
-        gateway: this.context.gateway,
-        channel: event.channel,
-        chatIdentifier: event.chatIdentifier,
-        primaryModel,
-      });
-    if (ownsTracker) {
-      fallbackTracker.start();
-    }
+    const primaryModel =
+      typeof this.context.brain?.provider?.getPrimaryModel === 'function'
+        ? this.context.brain.provider.getPrimaryModel()
+        : this.context.config.geminiModel || this.context.config.aiModel;
+    fallbackTracker.setPrimaryModel(primaryModel);
 
     let rawExtractedIntent: ExtractedFinancialIntent;
     try {
@@ -1303,10 +1298,6 @@ export class MessageDispatcher {
         getDictionary().errors.receiptExtractionFailed(getHumanReadableTimestamp())
       );
       return true;
-    } finally {
-      if (ownsTracker) {
-        await fallbackTracker.cleanup();
-      }
     }
 
     const extractedIntent = validateReceiptFinancialIntentEnvelope(rawExtractedIntent);

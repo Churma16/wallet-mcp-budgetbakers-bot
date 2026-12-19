@@ -58,6 +58,11 @@ describe('MessageDispatcher delayed processing bubble', () => {
     const dispatcher = createTestMessageDispatcher({
       messagingGateway: gateway,
       fastPathHandler,
+      financialAiProvider: {
+        providerName: 'mock',
+        getPrimaryModel: () => 'gemini-2.5-flash',
+        processTextMessage: vi.fn(async () => ({ action: 'GENERAL_REPLY' })),
+      },
       walletCacheService: {
         getAccounts: () => [{ id: 'acc-1', name: 'Mandiri', currency: 'IDR' }],
         getCategories: () => [{ id: 'cat-1', name: 'Snacks' }],
@@ -72,6 +77,7 @@ describe('MessageDispatcher delayed processing bubble', () => {
     await vi.advanceTimersByTimeAsync(2500);
     expect(sentMessages).toHaveLength(1);
     expect(sentMessages[0]).toContain('⏳');
+    expect(sentMessages[0]).not.toContain('gemini-2.5-flash');
     expect(deletedMessageIds).toEqual([]);
 
     resolveHandler();
@@ -118,13 +124,17 @@ describe('MessageDispatcher delayed processing bubble', () => {
     expect(deletedMessageIds).toEqual([]);
   });
 
-  it('deletes the processing bubble even if a handler throws after grace period', async () => {
+  it('includes primaryModel on slow AI intent path and deletes the bubble even if AI throws', async () => {
+    const sentMessages: string[] = [];
     const deletedMessageIds: string[] = [];
 
     const gateway = {
       sendTypingPresence: vi.fn(async () => {}),
       clearTypingPresence: vi.fn(async () => {}),
-      sendMessage: vi.fn(async () => ({ messageId: 'bubble-err-1' })),
+      sendMessage: vi.fn(async (_ch: string, _chat: string, text: string) => {
+        sentMessages.push(text);
+        return { messageId: 'bubble-err-1' };
+      }),
       deleteMessage: vi.fn(async (_ch: string, _chat: string, messageId: string) => {
         deletedMessageIds.push(messageId);
         return true;
@@ -137,6 +147,7 @@ describe('MessageDispatcher delayed processing bubble', () => {
       messagingGateway: gateway,
       financialAiProvider: {
         providerName: 'mock',
+        getPrimaryModel: () => 'gemini-2.5-flash',
         processTextMessage: vi.fn(
           () =>
             new Promise<never>((_resolve, reject) => {
@@ -152,11 +163,106 @@ describe('MessageDispatcher delayed processing bubble', () => {
     );
 
     await vi.advanceTimersByTimeAsync(2500);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toContain('gemini-2.5-flash');
     expect(deletedMessageIds).toEqual([]);
 
     rejectAi(new Error('AI timeout'));
     await runPromise;
 
     expect(deletedMessageIds).toEqual(['bubble-err-1']);
+  });
+
+  it('cleans up dispatcher tracker when /reconciliation with image takes over', async () => {
+    const sentMessages: string[] = [];
+    const gateway = {
+      sendTypingPresence: vi.fn(async () => {}),
+      clearTypingPresence: vi.fn(async () => {}),
+      sendMessage: vi.fn(async (_ch: string, _chat: string, text: string) => {
+        sentMessages.push(text);
+        return { messageId: `msg-${sentMessages.length}` };
+      }),
+      deleteMessage: vi.fn(async () => true),
+      editMessage: vi.fn(async () => true),
+    };
+
+    let resolveExtract!: (val: unknown[]) => void;
+    const dispatcher = createTestMessageDispatcher({
+      messagingGateway: gateway,
+      financialAiProvider: {
+        providerName: 'mock',
+        getPrimaryModel: () => 'gemini-2.5-flash',
+        processStatementImages: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveExtract = resolve;
+            })
+        ),
+      },
+      walletCacheService: {
+        getAccounts: () => [{ id: 'acc-1', name: 'Mandiri', currency: 'IDR' }],
+        getCategories: () => [],
+      },
+    });
+
+    const runPromise = dispatcher.handleIncomingUserMessage({
+      channel: 'telegram',
+      senderIdentifier: '1189814947',
+      chatIdentifier: '1189814947',
+      messageType: 'image',
+      textPayload: '/reconciliation mandiri',
+      imageBuffer: Buffer.from('img'),
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toContain('rekonsiliasi mutasi');
+
+    resolveExtract([]);
+    await runPromise;
+  });
+
+  it('cleans up dispatcher tracker when /rescan runs longer than grace period', async () => {
+    const sentMessages: string[] = [];
+    const gateway = {
+      sendTypingPresence: vi.fn(async () => {}),
+      clearTypingPresence: vi.fn(async () => {}),
+      sendMessage: vi.fn(async (_ch: string, _chat: string, text: string) => {
+        sentMessages.push(text);
+        return { messageId: `msg-${sentMessages.length}` };
+      }),
+      deleteMessage: vi.fn(async () => true),
+      editMessage: vi.fn(async () => true),
+    };
+
+    let resolveRescan!: (val: unknown) => void;
+    const dispatcher = createTestMessageDispatcher({
+      messagingGateway: gateway,
+      walletCacheService: { getAccounts: () => [], getCategories: () => [] },
+    });
+    vi.spyOn((dispatcher as any).inboundRescanService, 'rescanInbound').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRescan = resolve;
+        })
+    );
+
+    const runPromise = dispatcher.handleIncomingUserMessage({
+      ...createTelegramTextEvent('/rescan 30'),
+      replyToMessageId: undefined,
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toContain('rescan transaksi');
+
+    resolveRescan({
+      notificationsScanned: 0,
+      emailsScanned: 0,
+      dispatchedCount: 0,
+      skippedCount: 0,
+      pendingReconciledCount: 0,
+    });
+    await runPromise;
   });
 });
