@@ -442,7 +442,8 @@ describe('pending action outcomes, reconciliation combinations, and routing cond
       });
 
       expect(mockRecon.handlePhotoUploadForActivePrompt).toHaveBeenCalledWith(
-        expect.objectContaining({ messageType: 'image' })
+        expect.objectContaining({ messageType: 'image' }),
+        expect.objectContaining({ onActivePromptMatched: expect.any(Function) })
       );
       expect(h.ai.processImageMessage).not.toHaveBeenCalled();
     });
