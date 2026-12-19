@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestMessageDispatcher } from './fixtures/testContext.js';
+import { PendingTransactionService } from '../src/core/pending.js';
 import { IncomingUserMessageEvent } from '../src/gateway/index.js';
 import { setActiveLanguage } from '../src/i18n/index.js';
 
@@ -264,5 +265,84 @@ describe('MessageDispatcher delayed processing bubble', () => {
       pendingReconciledCount: 0,
     });
     await runPromise;
+  });
+
+  it('reproduces swipe-reply "N: print, 2x materai c: auto" with slow AI classifyCategory (>2.5s)', async () => {
+    const sentMessages: string[] = [];
+    const deletedMessageIds: string[] = [];
+
+    const gateway = {
+      sendTypingPresence: vi.fn(async () => {}),
+      clearTypingPresence: vi.fn(async () => {}),
+      sendMessage: vi.fn(async (_ch: string, _chat: string, text: string) => {
+        sentMessages.push(text);
+        return { messageId: `msg-${sentMessages.length}` };
+      }),
+      deleteMessage: vi.fn(async (_ch: string, _chat: string, messageId: string) => {
+        deletedMessageIds.push(messageId);
+        return true;
+      }),
+      editMessage: vi.fn(async () => true),
+    };
+
+    const pendingService = new PendingTransactionService();
+    const ticket = pendingService.addPendingTransaction({
+      sourceType: 'EMAIL',
+      bankDisplayName: 'Mandiri',
+      accountNameHint: 'Mandiri',
+      counterParty: 'DELIMA TOKO -HO Pembay',
+      amount: 25_000,
+      transactionType: 'EXPENSE',
+      matchedAccountId: 'acc-1',
+      matchedCategoryId: 'cat-1',
+      matchedCategoryName: 'Snacks',
+      recordDate: '2026-12-19',
+      currency: 'IDR',
+    } as never);
+    ticket.notificationMessageIds = { telegram: '1910' };
+
+    let resolveClassify!: (val: { categoryId: string; categoryName: string; confidence: number }) => void;
+
+    const dispatcher = createTestMessageDispatcher({
+      messagingGateway: gateway,
+      pendingTransactionManager: pendingService,
+      financialAiProvider: {
+        providerName: 'custom',
+        getPrimaryModel: () => 'gemini-only',
+        classifyCategory: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveClassify = resolve;
+            })
+        ),
+        processTextMessage: vi.fn(async () => ({ action: 'GENERAL_REPLY' })),
+      },
+      walletCacheService: {
+        getAccounts: () => [{ id: 'acc-1', name: 'Mandiri', currency: 'IDR' }],
+        getCategories: () => [
+          { id: 'cat-1', name: 'Snacks' },
+          { id: 'cat-2', name: 'Office Supplies' },
+        ],
+      },
+      walletMcpClient: {
+        createRecords: vi.fn(async () => ({ createdCount: 1 })),
+        fetchBudgets: vi.fn(async () => []),
+      },
+    });
+
+    const runPromise = dispatcher.handleIncomingUserMessage(
+      createTelegramTextEvent('N: print, 2x materai c: auto')
+    );
+
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toContain('⏳');
+    expect(deletedMessageIds).toEqual([]);
+
+    resolveClassify({ categoryId: 'cat-2', categoryName: 'Office Supplies', confidence: 0.9 });
+    await runPromise;
+
+    expect(sentMessages).toHaveLength(2);
+    expect(deletedMessageIds).toEqual(['msg-1']);
   });
 });
