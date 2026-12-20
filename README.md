@@ -187,6 +187,8 @@ The bot uses two distinct paths depending on where the transaction originates:
 | **Paginated History**| *"Riwayat bca hal 2"* or *"history 5 oldest"* | Navigates history pages with deterministic sorting. |
 | **Text Search** | *"Cari kopi"* or *"search starbucks"* | Searches transaction notes and merchants with case-insensitive keyword matching. |
 | **Bot Settings** | `/settings` or *"pengaturan"* | *(Telegram only)* Opens 2-level interactive inline keyboard to customize AI models, categories, language, currency, and sync options on the fly. |
+| **Rescan Inbound** | `/rescan 2h` | Replays recent push notifications and rescans bank emails for the given window (min 5m, max 7d). |
+| **Retry Dead Letters** | `/retrydlq 2h` | Re-queues emails that failed AI extraction 3x, then rescans the given window so they get a fresh attempt. |
 
 ### Interactive Bot Settings (Telegram)
 

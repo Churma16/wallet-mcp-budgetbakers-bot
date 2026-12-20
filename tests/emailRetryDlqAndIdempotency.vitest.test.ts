@@ -255,8 +255,7 @@ describe('Email AI Error Propagation, Retry DLQ, and Idempotency', () => {
       }
     });
 
-    it('resets failure tracking when candidate succeeds on retry before max attempts', async () => {
-      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-retry-recovery-'));
+    it('resets failure tracking when candidate succeeds on retry before max attempts', async () => {      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-retry-recovery-'));
       let callbackAttempts = 0;
 
       const messageId = 'transient-recover@example.com';
@@ -308,6 +307,91 @@ describe('Email AI Error Propagation, Retry DLQ, and Idempotency', () => {
         expect(service.getFailedAttemptCount(messageId)).toBe(0); // Cleared!
         expect(service.isMessageAlreadyProcessed(messageId)).toBe(true); // Persisted!
         expect(service.getDeadLetterQueue()).toHaveLength(0); // Not in DLQ!
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('re-queues DLQ records for a fresh extraction attempt without duplicating tickets', async () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-requeue-'));
+      const recordedDlqItems: DeadLetterQueueItem[] = [];
+      let callbackAttempts = 0;
+
+      const messageId = 'dlq-requeue@example.com';
+      const rawEmail = buildRawEmail(
+        messageId,
+        'Notifikasi Transaksi',
+        'notifications@bankmandiri.co.id',
+        'Nominal: Rp 99.000\nNo. Referensi: REF-DLQ-77'
+      );
+
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => {
+            callbackAttempts += 1;
+            if (callbackAttempts <= 3) {
+              throw new Error('Transient timeout attempt');
+            }
+          },
+          cacheDir,
+          undefined,
+          undefined,
+          3,
+          dlqItem => {
+            recordedDlqItems.push(dlqItem);
+          }
+        );
+
+        (service as any).imapClient = {
+          usable: true,
+          search: async () => [1],
+          fetchOne: async () => ({
+            source: rawEmail,
+            internalDate: new Date(),
+            envelope: { from: [{ address: 'notifications@bankmandiri.co.id' }], messageId: `<${messageId}>` },
+          }),
+        };
+
+        for (let scan = 0; scan < 3; scan++) {
+          await service.scanRecentMessages();
+        }
+        expect(service.getDeadLetterQueue()).toHaveLength(1);
+        expect(recordedDlqItems).toHaveLength(1);
+        expect(service.isMessageAlreadyProcessed(messageId)).toBe(true);
+
+        const requeuedCount = service.retryDeadLetterQueue();
+        expect(requeuedCount).toBe(1);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+        expect(service.getFailedAttemptCount(messageId)).toBe(0);
+        expect(service.isMessageAlreadyProcessed(messageId)).toBe(false);
+
+        await service.scanRecentMessages();
+        expect(callbackAttempts).toBe(4);
+        expect(service.isMessageAlreadyProcessed(messageId)).toBe(true);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('returns zero when asked to retry an empty DLQ', () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-empty-'));
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => undefined,
+          cacheDir
+        );
+        expect(service.retryDeadLetterQueue()).toBe(0);
       } finally {
         fs.rmSync(cacheDir, { recursive: true, force: true });
       }

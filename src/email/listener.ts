@@ -361,6 +361,28 @@ export class EmailListenerService {
   }
 
   /**
+   * Re-queues every Dead Letter Queue record for another extraction attempt.
+   * Clears terminal processed marks and failure counters so the next scan treats
+   * these emails as fresh candidates, then drops them from the DLQ.
+   * Returns the number of re-queued records.
+   */
+  public retryDeadLetterQueue(): number {
+    const requeued = [...this.deadLetterQueue];
+    for (const dlqItem of requeued) {
+      const cleanId = dlqItem.messageId.replace(/^<|>$/g, '');
+      this.processedMessageIdSet.delete(dlqItem.messageId);
+      this.processedMessageIdSet.delete(cleanId);
+      this.processedMessageIdSet.delete(`<${cleanId}>`);
+      this.failedAttemptMap.delete(dlqItem.messageId);
+      this.failedAttemptMap.delete(cleanId);
+      this.failedAttemptMap.delete(`<${cleanId}>`);
+    }
+    this.deadLetterQueue = [];
+    this.savePersistentCache();
+    return requeued.length;
+  }
+
+  /**
    * Marks a reference number and message ID as processed in cache
    */
   public recordProcessedTransaction(messageId?: string, referenceNumber?: string): void {

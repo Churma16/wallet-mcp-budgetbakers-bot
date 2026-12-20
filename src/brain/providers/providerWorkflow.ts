@@ -165,6 +165,10 @@ export function isRecoverableModelExecutionError(error: unknown): boolean {
     'timed out',
     'deadline',
     'abort',
+    'canceled',
+    'cancelled',
+    'err_canceled',
+    'etimedout',
   ];
 
   return transientExecutionPatterns.some(pattern => normalizedErrorMessage.includes(pattern));

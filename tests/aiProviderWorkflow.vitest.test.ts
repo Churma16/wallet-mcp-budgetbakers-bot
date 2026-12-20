@@ -427,6 +427,13 @@ describe('AI Provider Workflow', () => {
       expect(isRecoverableModelExecutionError(new Error('request timed out'))).toBe(true);
     });
 
+    it('classifies client aborted requests as recoverable', () => {
+      expect(isRecoverableModelExecutionError(new Error('canceled'))).toBe(true);
+      expect(isRecoverableModelExecutionError(new Error('Request canceled by the client'))).toBe(true);
+      expect(isRecoverableModelExecutionError(new Error('ERR_CANCELED'))).toBe(true);
+      expect(isRecoverableModelExecutionError(new Error('connect ETIMEDOUT'))).toBe(true);
+    });
+
     it('rejects HTTP 400 with datetime or format error without generic time misclassification', () => {
       // 400 Bad Request error containing "datetime"
       expect(
