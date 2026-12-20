@@ -13,6 +13,7 @@ export function getTelegramBotCommands(languageCode?: SupportedLanguage): Array<
     { command: 'budget', description: dictionary.commandBudgetDescription },
     { command: 'antrean', description: dictionary.commandQueueDescription },
     { command: 'rescan', description: dictionary.commandRescanDescription },
+    { command: 'retrydlq', description: dictionary.commandRetryDlqDescription },
     { command: 'reconciliation', description: dictionary.commandReconciliationDescription },
     { command: 'menu', description: dictionary.commandMenuDescription },
     { command: 'settings', description: dictionary.commandSettingsDescription },

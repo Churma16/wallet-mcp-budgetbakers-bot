@@ -636,60 +636,85 @@ export class MessageDispatcher {
         }
       }
 
-      // 2.1 Inbound Rescan / Replay command (e.g. /rescan, /rescan 30, /replay 2h, /rescan 1d)
+      // 2.1 Inbound text commands: DLQ retry and rescan/replay
       if (event.messageType === 'text' && event.textPayload) {
         const trimmedText = event.textPayload.trim();
         const retryDlqMatch = trimmedText.match(/^(?:\/)?(?:retrydlq|ulangdlq)(?:@\w+)?(?:\s+(.+))?$/i);
         if (retryDlqMatch) {
           const dictionary = getDictionary();
           const isEnglish = dictionary.languageCode === 'en';
-          const emailListener = this.context.email.listener;
+          const emailListener = this.context.email?.listener ?? null;
+
+          const sendRetryNotice = (text: string) =>
+            this.context.gateway.sendMessage(event.channel, event.chatIdentifier, text);
+
           if (!emailListener) {
-            await this.context.gateway.sendMessage(
-              event.channel,
-              event.chatIdentifier,
+            await sendRetryNotice(
               isEnglish ? '⚠️ *Email sync is disabled.* No DLQ to retry.' : '⚠️ *Sinkronisasi email nonaktif.* Tidak ada DLQ untuk diulang.'
             );
             return;
           }
 
-          const requeuedCount = emailListener.retryDeadLetterQueue();
-          if (requeuedCount === 0) {
-            await this.context.gateway.sendMessage(
-              event.channel,
-              event.chatIdentifier,
-              isEnglish ? '✅ *Dead Letter Queue is empty.*' : '✅ *Antrean DLQ kosong.*'
+          if (this.inboundRescanService.isRunning()) {
+            await sendRetryNotice(
+              isEnglish
+                ? '⚠️ *Inbound rescan is currently in progress.* Please wait until it completes.'
+                : '⚠️ *Proses rescan transaksi sedang berjalan.* Mohon tunggu hingga selesai.'
             );
             return;
           }
 
-          const durationMinutes = parseRescanDurationMinutes(retryDlqMatch[1]);
-          await this.context.gateway.sendMessage(
-            event.channel,
-            event.chatIdentifier,
-            isEnglish
-              ? `🔄 *Re-queued ${requeuedCount} DLQ email(s).* Rescanning last ${durationMinutes} minutes...`
-              : `🔄 *${requeuedCount} email DLQ dimasukkan ulang.* Memindai ulang ${durationMinutes} menit terakhir...`
+          const requestedDurationArg = retryDlqMatch[1];
+          const oldestDlqAgeMinutes = emailListener.getOldestDeadLetterAgeMinutes?.() ?? null;
+          if (requestedDurationArg === undefined && oldestDlqAgeMinutes === null) {
+            await sendRetryNotice(isEnglish ? '✅ *Dead Letter Queue is empty.*' : '✅ *Antrean DLQ kosong.*');
+            return;
+          }
+
+          // Without an explicit duration, scan far enough back to cover the oldest failed email.
+          const durationMinutes = parseRescanDurationMinutes(
+            requestedDurationArg ?? `${Math.max(oldestDlqAgeMinutes ?? 0, 5)}m`
           );
 
-          // Keep the processed cache active so only the re-queued emails are retried.
-          const scanResult = await emailListener.rescanMessages(durationMinutes, {
-            bypassProcessedCache: false,
-          });
-          await this.context.gateway.sendMessage(
-            event.channel,
-            event.chatIdentifier,
+          const requeuedItems = emailListener.retryDeadLetterQueue();
+          if (requeuedItems.length === 0) {
+            await sendRetryNotice(isEnglish ? '✅ *Dead Letter Queue is empty.*' : '✅ *Antrean DLQ kosong.*');
+            return;
+          }
+
+          await sendRetryNotice(
             isEnglish
-              ? `✅ *DLQ retry finished.* ${scanResult.scannedUids} email(s) scanned, ${scanResult.detectedCount} transaction(s) detected.`
-              : `✅ *Retry DLQ selesai.* ${scanResult.scannedUids} email diperiksa, ${scanResult.detectedCount} transaksi terdeteksi.`
+              ? `🔄 *Re-queued ${requeuedItems.length} DLQ email(s).* Rescanning last ${durationMinutes} minutes...`
+              : `🔄 *${requeuedItems.length} email DLQ dimasukkan ulang.* Memindai ulang ${durationMinutes} menit terakhir...`
+          );
+
+          let scanResult = { scannedUids: 0, detectedCount: 0 };
+          try {
+            // Keep the processed cache active so only the re-queued emails are retried.
+            scanResult = await emailListener.rescanMessages(durationMinutes, {
+              bypassProcessedCache: false,
+            });
+          } finally {
+            // Any email the scan could not reach goes back to the DLQ instead of vanishing.
+            emailListener.restoreDeadLetterQueueItems?.(requeuedItems);
+          }
+
+          const remainingCount = emailListener.getDeadLetterQueue().length;
+          const summarySuffix = remainingCount > 0
+            ? (isEnglish
+                ? ` ${remainingCount} email(s) are still in the DLQ (outside the scan window or scan unavailable).`
+                : ` ${remainingCount} email masih di DLQ (di luar rentang scan atau scan tidak tersedia).`)
+            : '';
+
+          await sendRetryNotice(
+            isEnglish
+              ? `✅ *DLQ retry finished.* ${scanResult.scannedUids} email(s) scanned, ${scanResult.detectedCount} transaction(s) detected.${summarySuffix}`
+              : `✅ *Retry DLQ selesai.* ${scanResult.scannedUids} email diperiksa, ${scanResult.detectedCount} transaksi terdeteksi.${summarySuffix}`
           );
           return;
         }
-      }
 
-      // 2.2 Inbound Rescan / Replay command (e.g. /rescan, /rescan 30, /replay 2h, /rescan 1d)
-      if (event.messageType === 'text' && event.textPayload) {
-        const trimmedText = event.textPayload.trim();
+        // 2.2 Rescan / Replay command (e.g. /rescan, /rescan 30, /replay 2h, /rescan 1d)
         const rescanMatch = trimmedText.match(/^(?:\/)?(?:rescan|replay)(?:@\w+)?(?:\s+(.+))?$/i);
         if (rescanMatch) {
           const dictionary = getDictionary();

@@ -239,8 +239,9 @@ export async function executeChatCompletionWithFallback(
       const errorMessage = didClientTimeout
         ? `Request timed out after ${requestTimeoutMilliseconds}ms (client timeout, upstream may still be processing)`
         : rawErrorMessage;
+      const didAxiosTimeout = error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT';
       const isRecoverableModelError =
-        didClientTimeout || isRecoverableModelExecutionError(error);
+        didClientTimeout || didAxiosTimeout || isRecoverableModelExecutionError(error);
       const hasNextFallbackModel = modelIndex + 1 < candidateModelList.length;
 
       AiTraceBuffer.getInstance().record({

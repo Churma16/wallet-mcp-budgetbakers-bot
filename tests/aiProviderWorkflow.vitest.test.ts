@@ -427,11 +427,21 @@ describe('AI Provider Workflow', () => {
       expect(isRecoverableModelExecutionError(new Error('request timed out'))).toBe(true);
     });
 
-    it('classifies client aborted requests as recoverable', () => {
-      expect(isRecoverableModelExecutionError(new Error('canceled'))).toBe(true);
-      expect(isRecoverableModelExecutionError(new Error('Request canceled by the client'))).toBe(true);
-      expect(isRecoverableModelExecutionError(new Error('ERR_CANCELED'))).toBe(true);
-      expect(isRecoverableModelExecutionError(new Error('connect ETIMEDOUT'))).toBe(true);
+    it('classifies client aborted requests as recoverable by error identity', () => {
+      const canceledError = Object.assign(new Error('canceled'), {
+        name: 'CanceledError',
+        code: 'ERR_CANCELED',
+      });
+      expect(isRecoverableModelExecutionError(canceledError)).toBe(true);
+
+      const timeoutError = Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+      expect(isRecoverableModelExecutionError(timeoutError)).toBe(true);
+
+      const abortedError = Object.assign(new Error('connection aborted'), { code: 'ECONNABORTED' });
+      expect(isRecoverableModelExecutionError(abortedError)).toBe(true);
+
+      // A status-less business cancellation must NOT trigger fallback burn.
+      expect(isRecoverableModelExecutionError(new Error('subscription canceled'))).toBe(false);
     });
 
     it('rejects HTTP 400 with datetime or format error without generic time misclassification', () => {

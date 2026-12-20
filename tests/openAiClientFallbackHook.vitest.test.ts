@@ -73,7 +73,8 @@ describe('executeChatCompletionWithFallback hook behavior', () => {
     });
   });
 
-  it('continues fallback execution even if onFallbackAttempt callback throws', async () => {    const mockPost = vi
+  it('continues fallback execution even if onFallbackAttempt callback throws', async () => {
+    const mockPost = vi
       .fn()
       .mockRejectedValueOnce(Object.assign(new Error('503 Service Unavailable'), { response: { status: 503 } }))
       .mockResolvedValueOnce({

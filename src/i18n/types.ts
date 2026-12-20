@@ -134,6 +134,7 @@ export interface TelegramMenuDictionary {
   commandBudgetDescription: string;
   commandQueueDescription: string;
   commandRescanDescription: string;
+  commandRetryDlqDescription: string;
   commandReconciliationDescription: string;
   commandMenuDescription: string;
   commandSettingsDescription: string;
