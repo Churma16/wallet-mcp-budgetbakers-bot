@@ -427,7 +427,7 @@ export class MessageDispatcher {
         }
       }
 
-      // 0a3. Explicit /acc_select command triggered from account clarification inline button callback
+      // 0a3. Explicit /acc_select and /acc_cancel commands triggered from account clarification inline buttons
       if (
         event.messageType === 'text' &&
         event.textPayload &&
@@ -444,6 +444,23 @@ export class MessageDispatcher {
             processingStartTimestamp
           );
           if (handledAccSelect) {
+            return;
+          }
+        }
+      }
+
+      if (
+        event.messageType === 'text' &&
+        event.textPayload &&
+        event.textPayload.startsWith('/acc_cancel ')
+      ) {
+        const ticketId = Number.parseInt(event.textPayload.slice('/acc_cancel '.length).trim(), 10);
+        if (!Number.isNaN(ticketId)) {
+          const handledAccCancel = await this.accountClarificationHandler.handleAccountCancellationCallback(
+            event,
+            ticketId
+          );
+          if (handledAccCancel) {
             return;
           }
         }

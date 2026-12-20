@@ -855,28 +855,23 @@ export class TelegramMessagingAdapter implements MessagingAdapter {
           : undefined;
         await ctx.answerCallbackQuery();
 
+        let dispatchedPayload: string | undefined;
         if (callbackData.startsWith('ac:s:')) {
           const rest = callbackData.slice('ac:s:'.length);
           const colonIdx = rest.indexOf(':');
           if (colonIdx > 0) {
             const ticketId = rest.slice(0, colonIdx);
             const accountId = rest.slice(colonIdx + 1);
-            try {
-              await ctx.editMessageReplyMarkup({ reply_markup: undefined });
-            } catch {
-              // ignore edit errors
-            }
-            await this.onUserMessageReceived({
-              channel: 'telegram',
-              messageType: 'text',
-              chatIdentifier: chatId,
-              senderIdentifier,
-              textPayload: `/acc_select ${ticketId} ${accountId}`,
-              replyToMessageId,
-            });
+            dispatchedPayload = `/acc_select ${ticketId} ${accountId}`;
           }
         } else if (callbackData.startsWith('ac:c:')) {
           const ticketId = callbackData.slice('ac:c:'.length);
+          if (ticketId) {
+            dispatchedPayload = `/acc_cancel ${ticketId}`;
+          }
+        }
+
+        if (dispatchedPayload) {
           try {
             await ctx.editMessageReplyMarkup({ reply_markup: undefined });
           } catch {
@@ -887,7 +882,7 @@ export class TelegramMessagingAdapter implements MessagingAdapter {
             messageType: 'text',
             chatIdentifier: chatId,
             senderIdentifier,
-            textPayload: `batal #${ticketId}`,
+            textPayload: dispatchedPayload,
             replyToMessageId,
           });
         }

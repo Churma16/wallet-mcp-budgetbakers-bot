@@ -200,7 +200,7 @@ describe('Account Clarification Inline Buttons', () => {
       expect(pendingService.getPendingAccountSelectionDraft(2)).toBeUndefined();
       expect(sentMessages.some(m => m.text.includes('#2 dibatalkan'))).toBe(true);
 
-      // Tap expired draft button #999
+      // Tap expired draft button #999 (select & cancel)
       await handlers['callback_query:data']({
         callbackQuery: { data: 'ac:s:999:acc-cash', message: { message_id: 103 } },
         chat: { id: 123456789 },
@@ -209,6 +209,62 @@ describe('Account Clarification Inline Buttons', () => {
         editMessageReplyMarkup: vi.fn().mockResolvedValue({}),
       });
       expect(sentMessages.some(m => m.text.includes('#999 tidak ditemukan'))).toBe(true);
+
+      const msgCountBeforeExpiredCancel = sentMessages.length;
+      await handlers['callback_query:data']({
+        callbackQuery: { data: 'ac:c:999', message: { message_id: 104 } },
+        chat: { id: 123456789 },
+        from: { id: 123456789 },
+        answerCallbackQuery: vi.fn().mockResolvedValue({}),
+        editMessageReplyMarkup: vi.fn().mockResolvedValue({}),
+      });
+      expect(sentMessages.length).toBe(msgCountBeforeExpiredCancel + 1);
+      expect(sentMessages[msgCountBeforeExpiredCancel].text).toContain('#999 tidak ditemukan');
+
+      // Create draft #3 and test invalid accountId & UNKNOWN state
+      await accountClarificationHandler.createPendingAccountSelectionDraft(
+        {
+          channel: 'telegram',
+          messageType: 'text',
+          senderIdentifier: '123456789',
+          chatIdentifier: '123456789',
+          textPayload: 'beli snack 15rb',
+        },
+        [{ accountId: '', amount: -15000, note: 'Beli Snack', categoryId: 'cat-food' }],
+        [{ recordIndex: 0, accountHint: '', reason: 'NOT_FOUND', candidates: [] }],
+        walletCache.getAccounts(),
+        walletCache.getCategories()
+      );
+
+      const draft3TicketId = pendingService.getLatestPendingAccountSelectionDraft(
+        'telegram',
+        '123456789',
+        '123456789'
+      )!.ticketId;
+
+      await handlers['callback_query:data']({
+        callbackQuery: { data: `ac:s:${draft3TicketId}:unknown-acc`, message: { message_id: 105 } },
+        chat: { id: 123456789 },
+        from: { id: 123456789 },
+        answerCallbackQuery: vi.fn().mockResolvedValue({}),
+        editMessageReplyMarkup: vi.fn().mockResolvedValue({}),
+      });
+      expect(pendingService.getPendingAccountSelectionDraftState(draft3TicketId)).toBe('PENDING');
+      expect(
+        sentMessages.some(m => m.text.includes(`Pilihan akun tidak valid untuk draft #${draft3TicketId}`))
+      ).toBe(true);
+
+      pendingService.claimPendingAccountSelectionDraft(draft3TicketId);
+      pendingService.markPendingAccountSelectionDraftUnknown(draft3TicketId);
+      await handlers['callback_query:data']({
+        callbackQuery: { data: `ac:s:${draft3TicketId}:acc-cash`, message: { message_id: 106 } },
+        chat: { id: 123456789 },
+        from: { id: 123456789 },
+        answerCallbackQuery: vi.fn().mockResolvedValue({}),
+        editMessageReplyMarkup: vi.fn().mockResolvedValue({}),
+      });
+      expect(mcpClient.createRecords).toHaveBeenCalledTimes(1);
+      expect(pendingService.getPendingAccountSelectionDraftState(draft3TicketId)).toBe('UNKNOWN');
     } finally {
       setActiveLanguage('id');
     }
