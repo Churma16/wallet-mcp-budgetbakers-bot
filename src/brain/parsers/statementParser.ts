@@ -1,5 +1,7 @@
 import type { BankMutationItem, MutationDirection } from '../../core/reconciliation/types.js';
+import { getApplicationTimezone } from '../../config/applicationConfig.js';
 import { parseFinancialAmount } from './amountParser.js';
+import { getCurrentLocalDateString } from './timeBoundaries.js';
 
 interface RawMutationItem {
   date?: string;
@@ -41,7 +43,8 @@ export function extractPositiveAmount(rawAmount: unknown): number {
  */
 export function parseStatementExtractionResponse(
   rawText: string,
-  seenFingerprints: Set<string> = new Set<string>()
+  seenFingerprints: Set<string> = new Set<string>(),
+  fallbackDate?: string
 ): BankMutationItem[] {
   let cleanText = rawText.trim();
 
@@ -97,8 +100,10 @@ export function parseStatementExtractionResponse(
     // Date
     let date = String(raw.date || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      // If partial date or missing, fallback to today's UTC ISO date
-      date = new Date().toISOString().slice(0, 10);
+      // If partial date or missing, prefer inherited date from previous screenshot before local today
+      date = fallbackDate && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)
+        ? fallbackDate
+        : getCurrentLocalDateString(new Date(), getApplicationTimezone());
     }
 
     // Counterparty

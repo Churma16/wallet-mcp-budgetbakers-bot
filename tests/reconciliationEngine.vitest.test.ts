@@ -1419,9 +1419,68 @@ describe('Provider Statement Processing Coverage', () => {
     expect(payloads).toHaveLength(2);
     expect(payloads[0].messages[1].content).toHaveLength(2);
     expect(payloads[1].messages[1].content).toHaveLength(2);
+    expect(payloads[0].messages[0].content).toContain('top-to-bottom visual order');
+    expect(payloads[0].messages[0].content).toContain('Continuation Context');
+    expect(payloads[0].messages[1].content[0].text).not.toContain('Continuation Context:');
+    expect(payloads[1].messages[1].content[0].text).toContain('2026-12-12');
     expect(mutations).toHaveLength(3);
     expect(mutations.map((m) => m.amount)).toEqual([37215, 55700, 22250]);
     expect(new Set(mutations.map((m) => m.id)).size).toBe(3);
+  });
+
+  it('preserves inherited date across a duplicate-only middle screenshot', async () => {
+    const { OpenAiCompatibleAiProvider } = await import('../src/brain/providers/openAiProvider.js');
+    const provider = new OpenAiCompatibleAiProvider({
+      providerName: 'custom',
+      baseUrl: 'http://localhost:9999/v1',
+      apiKey: 'test-key',
+      primaryModelName: 'free-fast',
+    });
+
+    const payloads: any[] = [];
+    (provider as any).httpClient = {
+      post: async (_url: string, payload: any) => {
+        const callIndex = payloads.length;
+        payloads.push(payload);
+        const content =
+          callIndex === 2
+            ? {
+                mutations: [
+                  {
+                    date: '2026-12-12',
+                    amount: 12000,
+                    direction: 'DEBIT',
+                    counterParty: 'Nasi kuning bang yuda',
+                  },
+                ],
+              }
+            : {
+                mutations: [
+                  {
+                    date: '2026-12-12',
+                    amount: 55700,
+                    direction: 'DEBIT',
+                    counterParty: 'Grab Overlap',
+                    note: 'Outgoing',
+                  },
+                ],
+              };
+        return {
+          data: { choices: [{ message: { content: JSON.stringify(content) } }] },
+        };
+      },
+    };
+
+    const mutations = await provider.processStatementImages(
+      [Buffer.from('img-1'), Buffer.from('img-2'), Buffer.from('img-3')],
+      'image/jpeg',
+      'Mandiri Debit Card'
+    );
+
+    expect(payloads).toHaveLength(3);
+    expect(payloads[1].messages[1].content[0].text).toContain('2026-12-12');
+    expect(payloads[2].messages[1].content[0].text).toContain('2026-12-12');
+    expect(mutations).toHaveLength(2);
   });
 
   it('formats card when all transactions matched 100% and previews >4 items', () => {
@@ -1454,11 +1513,25 @@ describe('Provider Statement Processing Coverage', () => {
     expect(parseStatementExtractionResponse(JSON.stringify({ mutations: 'not-array' }))).toEqual([]);
     expect(parseStatementExtractionResponse(JSON.stringify({ other: 123 }))).toEqual([]);
 
-    const textWithJson = 'Result: {"mutations": [{"amount": 10000, "direction": "CREDIT", "date": "invalid-date"}]}';
-    const parsed = parseStatementExtractionResponse(textWithJson);
-    expect(parsed.length).toBe(1);
-    expect(parsed[0].direction).toBe('CREDIT');
-    expect(parsed[0].date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    vi.useFakeTimers();
+    try {
+      // 2026-12-20T17:30:00Z is 2026-12-21 00:30 WIB (Asia/Jakarta)
+      vi.setSystemTime(new Date('2026-12-20T17:30:00Z'));
+      const textWithJson = 'Result: {"mutations": [{"amount": 10000, "direction": "CREDIT", "date": "invalid-date"}]}';
+      const parsed = parseStatementExtractionResponse(textWithJson);
+      expect(parsed.length).toBe(1);
+      expect(parsed[0].direction).toBe('CREDIT');
+      expect(parsed[0].date).toBe('2026-12-21');
+
+      const parsedWithFallback = parseStatementExtractionResponse(
+        textWithJson,
+        new Set<string>(),
+        '2026-12-19'
+      );
+      expect(parsedWithFallback[0].date).toBe('2026-12-19');
+    } finally {
+      vi.useRealTimers();
+    }
 
     const zeroAmount = JSON.stringify({
       mutations: [

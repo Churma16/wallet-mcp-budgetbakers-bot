@@ -249,11 +249,12 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
 
     const resolvedMimeType = mimeType || 'image/jpeg';
     const systemInstruction = buildStatementSystemInstruction();
-    const promptText = buildStatementPrompt(optionalCaption);
     const seenFingerprints = new Set<string>();
     const allMutations: BankMutationItem[] = [];
+    let lastExtractedDate: string | undefined;
 
     for (let i = 0; i < imageBuffers.length; i++) {
+      const promptText = buildStatementPrompt(optionalCaption, i > 0 ? lastExtractedDate : undefined);
       const messages = [
         { role: 'system', content: systemInstruction },
         {
@@ -277,7 +278,14 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
         options
       );
 
-      const parsed = parseStatementExtractionResponse(result.responseText, seenFingerprints);
+      const parsed = parseStatementExtractionResponse(
+        result.responseText,
+        seenFingerprints,
+        i > 0 ? lastExtractedDate : undefined
+      );
+      if (parsed.length > 0) {
+        lastExtractedDate = parsed[parsed.length - 1].date;
+      }
       for (const mutation of parsed) {
         allMutations.push(
           imageBuffers.length > 1 ? { ...mutation, id: `${mutation.id}_${i}` } : mutation
