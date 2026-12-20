@@ -181,22 +181,57 @@ export function getTelegramGuideTopicContent(
 }
 
 /**
+ * Creates an inline keyboard displaying available accounts arranged 2 buttons per row,
+ * plus a cancel button at the bottom.
+ */
+export function createTelegramAccountSelectionInlineKeyboard(
+  accounts: ReadonlyArray<{ id: string; name: string }>,
+  selectPrefix: string,
+  cancelCallbackData: string,
+  cancelLabel = '❌ Batal'
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  for (let i = 0; i < accounts.length; i += 2) {
+    keyboard.text(accounts[i].name, `${selectPrefix}${accounts[i].id}`);
+    if (i + 1 < accounts.length) {
+      keyboard.text(accounts[i + 1].name, `${selectPrefix}${accounts[i + 1].id}`);
+    }
+    keyboard.row();
+  }
+  keyboard.text(cancelLabel, cancelCallbackData);
+  return keyboard;
+}
+
+/**
  * Creates an inline keyboard displaying available accounts for /reconciliation,
  * arranged 2 buttons per row, plus a cancel button at the bottom.
  */
 export function createTelegramReconciliationAccountSelectionKeyboard(
   accounts: ReadonlyArray<{ id: string; name: string }>
 ): InlineKeyboard {
-  const keyboard = new InlineKeyboard();
-  for (let i = 0; i < accounts.length; i += 2) {
-    keyboard.text(accounts[i].name, `recon:select_acc:${accounts[i].id}`);
-    if (i + 1 < accounts.length) {
-      keyboard.text(accounts[i + 1].name, `recon:select_acc:${accounts[i + 1].id}`);
-    }
-    keyboard.row();
-  }
-  keyboard.text('❌ Batal', 'recon:cancel_prompt');
-  return keyboard;
+  return createTelegramAccountSelectionInlineKeyboard(
+    accounts,
+    'recon:select_acc:',
+    'recon:cancel_prompt'
+  );
+}
+
+/**
+ * Creates an inline keyboard displaying candidate accounts for an active account
+ * clarification draft, arranged 2 buttons per row, plus a cancel button at the bottom.
+ */
+export function createTelegramAccountClarificationInlineKeyboard(
+  ticketId: number,
+  accounts: ReadonlyArray<{ id: string; name: string }>,
+  languageCode?: SupportedLanguage
+): InlineKeyboard {
+  const isEnglish = (languageCode || getActiveLanguage()) === 'en';
+  return createTelegramAccountSelectionInlineKeyboard(
+    accounts,
+    `ac:s:${ticketId}:`,
+    `ac:c:${ticketId}`,
+    isEnglish ? '❌ Cancel' : '❌ Batal'
+  );
 }
 
 /**

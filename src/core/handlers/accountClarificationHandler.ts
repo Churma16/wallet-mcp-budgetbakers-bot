@@ -17,6 +17,7 @@ import {
   MessagingGatewayService,
   SupportedMessengerChannel,
 } from '../../gateway/index.js';
+import { createTelegramAccountClarificationInlineKeyboard } from '../../gateway/telegramMenu.js';
 import {
   AccountResolutionIssue,
   validateAndSanitizeFinancialRecords,
@@ -153,11 +154,19 @@ export class AccountClarificationHandler {
       return false;
     }
 
-    const sendPromise = this.messagingGateway.sendMessage(
-      channel,
-      chatIdentifier,
-      promptContent
-    );
+    const dictionary = getDictionary();
+    const replyMarkup =
+      channel === 'telegram' && activeDraft.candidateAccounts.length > 0
+        ? createTelegramAccountClarificationInlineKeyboard(
+            ticketId,
+            activeDraft.candidateAccounts,
+            dictionary.languageCode === 'en' ? 'en' : 'id'
+          )
+        : undefined;
+
+    const sendPromise = replyMarkup
+      ? this.messagingGateway.sendMessage(channel, chatIdentifier, promptContent, { replyMarkup })
+      : this.messagingGateway.sendMessage(channel, chatIdentifier, promptContent);
     const settledPromise = sendPromise.then(
       () => {},
       () => {}
@@ -385,6 +394,91 @@ export class AccountClarificationHandler {
       return true;
     }
 
+    return await this.applySelectedAccountAndContinue(
+      event,
+      claimedDraft,
+      selectedAccount,
+      processingStartTimestamp
+    );
+  }
+
+  /**
+   * Handles user tapping a Telegram inline account button for a pending clarification draft.
+   */
+  public async handleAccountSelectionCallback(
+    event: IncomingUserMessageEvent,
+    ticketId: number,
+    accountId: string,
+    processingStartTimestamp: number
+  ): Promise<boolean> {
+    if (!this.supportsAccountSelectionDrafts()) {
+      return false;
+    }
+
+    const dictionary = getDictionary();
+    const pendingDraft = this.pendingTransactionManager.getPendingAccountSelectionDraft(ticketId);
+    if (!pendingDraft || !this.isDraftScopedToEvent(pendingDraft, event)) {
+      const expiredMessage = dictionary.languageCode === 'en'
+        ? `⚠️ Transaction draft #${ticketId} was not found or has already expired.`
+        : `⚠️ Draft transaksi #${ticketId} tidak ditemukan atau sudah berakhir.`;
+      await this.messagingGateway.sendMessage(event.channel, event.chatIdentifier, expiredMessage);
+      return true;
+    }
+
+    const draftState = this.pendingTransactionManager.getPendingAccountSelectionDraftState(
+      pendingDraft.ticketId
+    );
+    if (draftState === 'UNKNOWN') {
+      await this.remindUnknownDraftReconciliation(event, pendingDraft);
+      return true;
+    }
+    if (draftState === 'PROCESSING') {
+      await this.messagingGateway.sendMessage(
+        event.channel,
+        event.chatIdentifier,
+        formatAccountSelectionProcessing(pendingDraft)
+      );
+      return true;
+    }
+
+    const claimedDraft = this.pendingTransactionManager.claimPendingAccountSelectionDraft(
+      pendingDraft.ticketId
+    );
+    if (!claimedDraft) {
+      await this.messagingGateway.sendMessage(
+        event.channel,
+        event.chatIdentifier,
+        formatAccountSelectionProcessing(pendingDraft)
+      );
+      return true;
+    }
+
+    const selectedAccount = claimedDraft.candidateAccounts.find(
+      candidate => candidate.id === accountId
+    );
+    if (!selectedAccount) {
+      this.pendingTransactionManager.releaseProcessingAccountSelectionDraft(claimedDraft.ticketId);
+      const invalidMessage = dictionary.languageCode === 'en'
+        ? `⚠️ Account option is no longer valid for draft #${claimedDraft.ticketId}.`
+        : `⚠️ Pilihan akun tidak valid untuk draft #${claimedDraft.ticketId}.`;
+      await this.messagingGateway.sendMessage(event.channel, event.chatIdentifier, invalidMessage);
+      return true;
+    }
+
+    return await this.applySelectedAccountAndContinue(
+      event,
+      claimedDraft,
+      selectedAccount,
+      processingStartTimestamp
+    );
+  }
+
+  private async applySelectedAccountAndContinue(
+    event: IncomingUserMessageEvent,
+    claimedDraft: PendingAccountSelectionDraft,
+    selectedAccount: PendingAccountSelectionCandidate,
+    processingStartTimestamp: number
+  ): Promise<boolean> {
     const updatedRecords = claimedDraft.records.map(record => ({ ...record }));
     updatedRecords[claimedDraft.pendingRecordIndex] = {
       ...updatedRecords[claimedDraft.pendingRecordIndex],

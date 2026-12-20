@@ -427,6 +427,28 @@ export class MessageDispatcher {
         }
       }
 
+      // 0a3. Explicit /acc_select command triggered from account clarification inline button callback
+      if (
+        event.messageType === 'text' &&
+        event.textPayload &&
+        event.textPayload.startsWith('/acc_select ')
+      ) {
+        const parts = event.textPayload.slice('/acc_select '.length).trim().split(/\s+/);
+        const ticketId = Number.parseInt(parts[0] || '', 10);
+        const accountId = parts.slice(1).join(' ').trim();
+        if (!Number.isNaN(ticketId) && accountId) {
+          const handledAccSelect = await this.accountClarificationHandler.handleAccountSelectionCallback(
+            event,
+            ticketId,
+            accountId,
+            processingStartTimestamp
+          );
+          if (handledAccSelect) {
+            return;
+          }
+        }
+      }
+
       // 0a. Explicit transaction delete confirmation or cancellation commands (e.g. from inline button callback)
       if (
         event.messageType === 'text' &&
