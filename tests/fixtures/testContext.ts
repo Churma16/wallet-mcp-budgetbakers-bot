@@ -100,6 +100,7 @@ export interface LegacyTestHandlerArgs {
   categoryContextService?: any;
   deleteRecordHandler?: any;
   modifyRecordHandler?: any;
+  emailListener?: any;
 }
 
 /**
@@ -121,6 +122,9 @@ export function createTestUserMessageHandler(
       categoryContext: args.categoryContextService,
       semanticBoundary: args.semanticToolBoundary,
     },
+    email: args.emailListener
+      ? { correlation: new TransactionCorrelationEngine(), listener: args.emailListener }
+      : undefined,
   });
 
   const overrides: Partial<DispatcherOverrides> = {};

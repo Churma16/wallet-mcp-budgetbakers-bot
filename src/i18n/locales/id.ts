@@ -508,6 +508,7 @@ export const indonesianDictionary: ResponseDictionary = {
     commandBudgetDescription: 'Sisa limit anggaran',
     commandQueueDescription: 'Transaksi menunggu konfirmasi',
     commandRescanDescription: 'Scan ulang email & notif tertinggal',
+    commandRetryDlqDescription: 'Ulangi email gagal ekstraksi',
     commandReconciliationDescription: 'Cocokkan transaksi vs foto mutasi',
     commandMenuDescription: 'Tampilkan tombol cepat & panduan',
     commandSettingsDescription: 'Pengaturan bahasa, AI, & sistem',

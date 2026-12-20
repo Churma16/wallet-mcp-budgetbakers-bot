@@ -832,6 +832,288 @@ describe('InboundRescanService and Rescan Infrastructure', () => {
       expect(sentPayloads[0].options?.replyMarkup).toBeDefined();
     });
 
+    it('re-queues DLQ emails and rescans when /retrydlq is issued', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const messages: string[] = [];
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn(async (_channel: string, _chat: string, message: string) => {
+          messages.push(message);
+        }),
+      };
+
+      const mockRescanService = {
+        isRunning: vi.fn().mockReturnValue(false),
+        rescanInbound: vi.fn().mockResolvedValue({
+          durationMinutes: 120,
+          notificationsReplayed: 0,
+          emailsScanned: 3,
+          emailsDetected: 1,
+          reconciledPendingCount: 0,
+        }),
+      };
+
+      const mockEmailListener = {
+        retryDeadLetterQueue: vi.fn().mockReturnValue([
+          { messageId: '<a@example.com>' },
+          { messageId: '<b@example.com>' },
+        ]),
+        getOldestDeadLetterAgeMinutes: vi.fn().mockReturnValue(180),
+        restoreDeadLetterQueueItems: vi.fn().mockReturnValue(0),
+        getDeadLetterQueue: vi.fn().mockReturnValue([]),
+        isConnected: vi.fn().mockReturnValue(true),
+        rescanMessages: vi.fn().mockResolvedValue({ scannedUids: 3, detectedCount: 1 }),
+      };
+
+      const handler = createTestUserMessageHandler({
+        messagingGateway: gateway,
+        emailListener: mockEmailListener,
+      } as any);
+      (handler as any).inboundRescanService = mockRescanService;
+
+      await handler.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: 'chat-1',
+        senderIdentifier: 'user-1',
+        messageType: 'text',
+        textPayload: '/retrydlq 2h',
+      } as any);
+
+      expect(mockEmailListener.retryDeadLetterQueue).toHaveBeenCalledTimes(1);
+      // Window is widened to cover the oldest DLQ email (180m) instead of the requested 120m.
+      expect(mockEmailListener.rescanMessages).toHaveBeenCalledWith(185, {
+        bypassProcessedCache: false,
+      });
+      expect(mockEmailListener.restoreDeadLetterQueueItems).toHaveBeenCalledWith([
+        { messageId: '<a@example.com>' },
+        { messageId: '<b@example.com>' },
+      ]);
+      expect(mockRescanService.rescanInbound).not.toHaveBeenCalled();
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toContain('2 email DLQ dimasukkan ulang');
+      expect(messages[1]).toContain('Retry DLQ selesai');
+      expect(messages[1]).toContain('3 email diperiksa');
+    });
+
+    it('informs the user when /retrydlq finds an empty DLQ', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const messages: string[] = [];
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn(async (_channel: string, _chat: string, message: string) => {
+          messages.push(message);
+        }),
+      };
+
+      const mockRescanService = {
+        isRunning: vi.fn().mockReturnValue(false),
+        rescanInbound: vi.fn(),
+      };
+
+      const handler = createTestUserMessageHandler({
+        messagingGateway: gateway,
+        emailListener: {
+          retryDeadLetterQueue: vi.fn().mockReturnValue([]),
+          getOldestDeadLetterAgeMinutes: vi.fn().mockReturnValue(null),
+          getDeadLetterQueue: vi.fn().mockReturnValue([]),
+        },
+      } as any);
+      (handler as any).inboundRescanService = mockRescanService;
+
+      await handler.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: 'chat-1',
+        senderIdentifier: 'user-1',
+        messageType: 'text',
+        textPayload: '/retrydlq',
+      } as any);
+
+      expect(mockRescanService.rescanInbound).not.toHaveBeenCalled();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('Antrean DLQ kosong');
+    });
+
+    it('widens the retry window to cover the oldest DLQ email when no duration is given', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const messages: string[] = [];
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn(async (_channel: string, _chat: string, message: string) => {
+          messages.push(message);
+        }),
+      };
+
+      let queueEmptied = false;
+      const mockEmailListener = {
+        retryDeadLetterQueue: vi.fn(() => {
+          queueEmptied = true;
+          return [{ messageId: '<old@example.com>' }];
+        }),
+        getOldestDeadLetterAgeMinutes: vi.fn(() => (queueEmptied ? null : 300)),
+        restoreDeadLetterQueueItems: vi.fn().mockReturnValue(0),
+        getDeadLetterQueue: vi.fn().mockReturnValue([]),
+        rescanMessages: vi.fn().mockResolvedValue({ scannedUids: 1, detectedCount: 1 }),
+      };
+
+      const handler = createTestUserMessageHandler({
+        messagingGateway: gateway,
+        emailListener: mockEmailListener,
+      } as any);
+      (handler as any).inboundRescanService = { isRunning: () => false, rescanInbound: vi.fn() };
+
+      await handler.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: 'chat-1',
+        senderIdentifier: 'user-1',
+        messageType: 'text',
+        textPayload: '/retrydlq',
+      } as any);
+
+      expect(mockEmailListener.rescanMessages).toHaveBeenCalledWith(305, {
+        bypassProcessedCache: false,
+      });
+      expect(messages[0]).toContain('305 menit');
+    });
+
+    it('restores DLQ items when the retry notice send fails mid-flight', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn().mockRejectedValue(new Error('Telegram unavailable')),
+      };
+
+      const requeuedItems = [{ messageId: '<lost@example.com>' }];
+      const mockEmailListener = {
+        retryDeadLetterQueue: vi.fn().mockReturnValue(requeuedItems),
+        getOldestDeadLetterAgeMinutes: vi.fn().mockReturnValue(60),
+        restoreDeadLetterQueueItems: vi.fn().mockReturnValue(1),
+        getDeadLetterQueue: vi.fn().mockReturnValue(requeuedItems),
+        rescanMessages: vi.fn(),
+      };
+
+      const handler = createTestUserMessageHandler({
+        messagingGateway: gateway,
+        emailListener: mockEmailListener,
+      } as any);
+      (handler as any).inboundRescanService = { isRunning: () => false, rescanInbound: vi.fn() };
+
+      await expect(
+        handler.handleIncomingUserMessage({
+          channel: 'telegram',
+          chatIdentifier: 'chat-1',
+          senderIdentifier: 'user-1',
+          messageType: 'text',
+          textPayload: '/retrydlq',
+        } as any)
+      ).rejects.toThrow('Telegram unavailable');
+
+      expect(mockEmailListener.restoreDeadLetterQueueItems).toHaveBeenCalledWith(requeuedItems);
+    });
+
+    it('resets the retry in-flight flag so a later /retrydlq is not blocked', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn(async () => undefined),
+      };
+
+      const requeuedItems = [{ messageId: '<retry-flag@example.com>' }];
+      const mockEmailListener = {
+        retryDeadLetterQueue: vi.fn().mockReturnValue(requeuedItems),
+        getOldestDeadLetterAgeMinutes: vi.fn().mockReturnValue(30),
+        restoreDeadLetterQueueItems: vi.fn().mockReturnValue(0),
+        getDeadLetterQueue: vi.fn().mockReturnValue([]),
+        rescanMessages: vi.fn().mockRejectedValue(new Error('IMAP dropped')),
+      };
+
+      const handler = createTestUserMessageHandler({
+        messagingGateway: gateway,
+        emailListener: mockEmailListener,
+      } as any);
+      (handler as any).inboundRescanService = { isRunning: () => false, rescanInbound: vi.fn() };
+
+      await handler.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: 'chat-1',
+        senderIdentifier: 'user-1',
+        messageType: 'text',
+        textPayload: '/retrydlq',
+      } as any);
+
+      expect(mockEmailListener.rescanMessages).toHaveBeenCalledTimes(1);
+      expect(mockEmailListener.restoreDeadLetterQueueItems).toHaveBeenCalledWith(requeuedItems);
+      expect((handler as any).isDlqRetryRunning).toBe(false);
+    });
+
+    it('refuses to retry DLQ while an inbound rescan is running', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const messages: string[] = [];
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn(async (_channel: string, _chat: string, message: string) => {
+          messages.push(message);
+        }),
+      };
+
+      const mockEmailListener = {
+        retryDeadLetterQueue: vi.fn(),
+        rescanMessages: vi.fn(),
+      };
+
+      const handler = createTestUserMessageHandler({
+        messagingGateway: gateway,
+        emailListener: mockEmailListener,
+      } as any);
+      (handler as any).inboundRescanService = {
+        isRunning: vi.fn().mockReturnValue(true),
+        rescanInbound: vi.fn(),
+      };
+
+      await handler.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: 'chat-1',
+        senderIdentifier: 'user-1',
+        messageType: 'text',
+        textPayload: '/retrydlq',
+      } as any);
+
+      expect(mockEmailListener.retryDeadLetterQueue).not.toHaveBeenCalled();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('sedang berjalan');
+    });
+
+    it('tells the user email sync is disabled when no listener is configured', async () => {
+      const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
+      const messages: string[] = [];
+      const gateway = {
+        sendTypingPresence: vi.fn().mockResolvedValue(undefined),
+        clearTypingPresence: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn(async (_channel: string, _chat: string, message: string) => {
+          messages.push(message);
+        }),
+      };
+
+      const handler = createTestUserMessageHandler({ messagingGateway: gateway } as any);
+      (handler as any).inboundRescanService = { isRunning: () => false, rescanInbound: vi.fn() };
+
+      await handler.handleIncomingUserMessage({
+        channel: 'telegram',
+        chatIdentifier: 'chat-1',
+        senderIdentifier: 'user-1',
+        messageType: 'text',
+        textPayload: '/retrydlq',
+      } as any);
+
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('email nonaktif');
+    });
+
     it('updates progress in real-time via gateway.editMessage', async () => {
       const { createTestUserMessageHandler } = await import('./fixtures/testContext.js');
       const editedMessages: string[] = [];

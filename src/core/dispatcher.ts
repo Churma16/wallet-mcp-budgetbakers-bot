@@ -39,7 +39,7 @@ import {
 import { coordinateInboundTransactionCandidate } from './inboundCoordinator.js';
 import { NotificationTransactionHandler } from './handlers/inboundHandlers.js';
 import { PrometheusMetricsRegistry } from '../observability/index.js';
-import { InboundRescanService, parseRescanDurationMinutes, type InboundRescanStage } from './inboundRescanService.js';
+import { InboundRescanService, parseRescanDurationMinutes, MAX_RESCAN_DURATION_MINUTES, type InboundRescanStage } from './inboundRescanService.js';
 import { formatInboundRescanResponse } from '../wallet/formatters/inboundRescanFormatter.js';
 import { TransactionCorrelationEngine } from '../email/index.js';
 import {
@@ -180,6 +180,8 @@ export class MessageDispatcher {
 
   public readonly context: AppContext;
   public readonly recordPreparationService?: WalletRecordPreparationService;
+
+  private isDlqRetryRunning: boolean = false;
 
   constructor(
     context: AppContext,
@@ -636,9 +638,95 @@ export class MessageDispatcher {
         }
       }
 
-      // 2.1 Inbound Rescan / Replay command (e.g. /rescan, /rescan 30, /replay 2h, /rescan 1d)
+      // 2.1 Inbound text commands: DLQ retry and rescan/replay
       if (event.messageType === 'text' && event.textPayload) {
         const trimmedText = event.textPayload.trim();
+        const retryDlqMatch = trimmedText.match(/^(?:\/)?(?:retrydlq|ulangdlq)(?:@\w+)?(?:\s+(.+))?$/i);
+        if (retryDlqMatch) {
+          const dictionary = getDictionary();
+          const isEnglish = dictionary.languageCode === 'en';
+          const emailListener = this.context.email?.listener ?? null;
+
+          const sendRetryNotice = (text: string) =>
+            this.context.gateway.sendMessage(event.channel, event.chatIdentifier, text);
+
+          if (!emailListener) {
+            await sendRetryNotice(
+              isEnglish ? '⚠️ *Email sync is disabled.* No DLQ to retry.' : '⚠️ *Sinkronisasi email nonaktif.* Tidak ada DLQ untuk diulang.'
+            );
+            return;
+          }
+
+          if (this.inboundRescanService.isRunning()) {
+            await sendRetryNotice(
+              isEnglish
+                ? '⚠️ *Inbound rescan is currently in progress.* Please wait until it completes.'
+                : '⚠️ *Proses rescan transaksi sedang berjalan.* Mohon tunggu hingga selesai.'
+            );
+            return;
+          }
+
+          if (this.isDlqRetryRunning) {
+            await sendRetryNotice(
+              isEnglish
+                ? '⚠️ *A DLQ retry is already running.* Please wait until it completes.'
+                : '⚠️ *Retry DLQ sedang berjalan.* Mohon tunggu hingga selesai.'
+            );
+            return;
+          }
+
+          // Read oldest DLQ age BEFORE retryDeadLetterQueue() empties the queue.
+          // Always cover the oldest failed email: Gate 1 rejects anything before the scan
+          // window as EMAIL_BEFORE_STARTUP_CUTOFF and terminal-marks it, which would
+          // silently drop a retried email older than the requested duration.
+          const oldestDlqAgeMinutes = emailListener.getOldestDeadLetterAgeMinutes();
+          const requeuedItems = emailListener.retryDeadLetterQueue();
+          if (requeuedItems.length === 0) {
+            await sendRetryNotice(isEnglish ? '✅ *Dead Letter Queue is empty.*' : '✅ *Antrean DLQ kosong.*');
+            return;
+          }
+
+          const requestedDurationMinutes = parseRescanDurationMinutes(retryDlqMatch[1]);
+          const durationMinutes = Math.min(
+            Math.max(requestedDurationMinutes, (oldestDlqAgeMinutes ?? 0) + 5),
+            MAX_RESCAN_DURATION_MINUTES
+          );
+
+          this.isDlqRetryRunning = true;
+          let scanResult = { scannedUids: 0, detectedCount: 0 };
+          let restoredCount = 0;
+          try {
+            await sendRetryNotice(
+              isEnglish
+                ? `🔄 *Re-queued ${requeuedItems.length} DLQ email(s).* Rescanning last ${durationMinutes} minutes...`
+                : `🔄 *${requeuedItems.length} email DLQ dimasukkan ulang.* Memindai ulang ${durationMinutes} menit terakhir...`
+            );
+
+            // Keep the processed cache active so only the re-queued emails are retried.
+            scanResult = await emailListener.rescanMessages(durationMinutes, {
+              bypassProcessedCache: false,
+            });
+          } finally {
+            // Any email the scan could not reach goes back to the DLQ instead of vanishing.
+            restoredCount = emailListener.restoreDeadLetterQueueItems(requeuedItems);
+            this.isDlqRetryRunning = false;
+          }
+
+          const summarySuffix = restoredCount > 0
+            ? (isEnglish
+                ? ` ${restoredCount} email(s) were restored to the DLQ (scan unavailable or outside the window).`
+                : ` ${restoredCount} email dikembalikan ke DLQ (scan tidak tersedia atau di luar rentang).`)
+            : '';
+
+          await sendRetryNotice(
+            isEnglish
+              ? `✅ *DLQ retry finished.* ${scanResult.scannedUids} email(s) scanned, ${scanResult.detectedCount} transaction(s) detected.${summarySuffix}`
+              : `✅ *Retry DLQ selesai.* ${scanResult.scannedUids} email diperiksa, ${scanResult.detectedCount} transaksi terdeteksi.${summarySuffix}`
+          );
+          return;
+        }
+
+        // 2.2 Rescan / Replay command (e.g. /rescan, /rescan 30, /replay 2h, /rescan 1d)
         const rescanMatch = trimmedText.match(/^(?:\/)?(?:rescan|replay)(?:@\w+)?(?:\s+(.+))?$/i);
         if (rescanMatch) {
           const dictionary = getDictionary();
@@ -1119,8 +1207,8 @@ export class MessageDispatcher {
           messageType: event.messageType,
           textPayload: event.textPayload,
         },
-        cachedAccountsCount: this.context.wallet.cache.getAccounts().length,
-        cachedCategoriesCount: this.context.wallet.cache.getCategories().length,
+        cachedAccountsCount: this.context.wallet?.cache?.getAccounts?.().length ?? 0,
+        cachedCategoriesCount: this.context.wallet?.cache?.getCategories?.().length ?? 0,
       });
 
       const humanErrorMessage = formatErrorMessageForHuman(

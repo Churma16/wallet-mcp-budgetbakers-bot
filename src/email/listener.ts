@@ -17,6 +17,9 @@ import { applicationLogger } from '../lib/logger.js';
 import { InboundReferenceRegistry } from '../core/referenceRegistry.js';
 import { PrometheusMetricsRegistry } from '../observability/index.js';
 
+/** Widest retry window used when Dead Letter Queue dates are unparseable (7 days). */
+const MAX_DEAD_LETTER_LOOKBACK_MINUTES = 7 * 24 * 60;
+
 export type {
   GateEvaluationResult,
   EmailTransactionDetectedEvent,
@@ -358,6 +361,82 @@ export class EmailListenerService {
   public clearDeadLetterQueue(): void {
     this.deadLetterQueue = [];
     this.savePersistentCache();
+  }
+
+  /**
+   * Returns how many minutes ago the oldest Dead Letter Queue email arrived,
+   * or null when the queue is empty. Used to size the retry scan window so
+   * old failed emails are not silently left outside the lookback range.
+   */
+  public getOldestDeadLetterAgeMinutes(): number | null {
+    if (this.deadLetterQueue.length === 0) {
+      return null;
+    }
+    let oldestTimestamp = Number.POSITIVE_INFINITY;
+    for (const dlqItem of this.deadLetterQueue) {
+      const emailDate = Date.parse(dlqItem.date);
+      const failedAt = Date.parse(dlqItem.failedAt);
+      const candidate = !Number.isNaN(emailDate) ? emailDate : failedAt;
+      if (!Number.isNaN(candidate)) {
+        oldestTimestamp = Math.min(oldestTimestamp, candidate);
+      }
+    }
+    if (!Number.isFinite(oldestTimestamp)) {
+      // Unknown ages: fall back to the widest safe window instead of a tiny one.
+      return MAX_DEAD_LETTER_LOOKBACK_MINUTES;
+    }
+    return Math.max(0, Math.ceil((Date.now() - oldestTimestamp) / 60000));
+  }
+
+  /**
+   * Re-queues every Dead Letter Queue record for another extraction attempt.
+   * Clears terminal processed marks and failure counters so the next scan treats
+   * these emails as fresh candidates, then drops them from the DLQ.
+   * Reference-number marks are intentionally preserved: an email that already
+   * produced a Wallet record stays deduplicated by Gate 1 on retry.
+   * Returns the re-queued records so the caller can restore any that the scan
+   * could not reach.
+   */
+  public retryDeadLetterQueue(): DeadLetterQueueItem[] {
+    const requeued = [...this.deadLetterQueue];
+    for (const dlqItem of requeued) {
+      const cleanId = dlqItem.messageId.replace(/^<|>$/g, '');
+      this.processedMessageIdSet.delete(dlqItem.messageId);
+      this.processedMessageIdSet.delete(cleanId);
+      this.processedMessageIdSet.delete(`<${cleanId}>`);
+      this.failedAttemptMap.delete(dlqItem.messageId);
+      this.failedAttemptMap.delete(cleanId);
+      this.failedAttemptMap.delete(`<${cleanId}>`);
+    }
+    this.deadLetterQueue = [];
+    this.savePersistentCache();
+    return requeued;
+  }
+
+  /**
+   * Puts back Dead Letter Queue records that a retry scan could not reach or
+   * re-process, so a failed retry never permanently loses them.
+   * Returns the number of restored records.
+   */
+  public restoreDeadLetterQueueItems(items: DeadLetterQueueItem[]): number {
+    let restoredCount = 0;
+    for (const item of items) {
+      if (this.isMessageAlreadyProcessed(item.messageId)) {
+        continue;
+      }
+      if (this.isMessageInFlight(item.messageId)) {
+        continue;
+      }
+      if (this.deadLetterQueue.some(existing => existing.messageId === item.messageId)) {
+        continue;
+      }
+      this.deadLetterQueue.push(item);
+      restoredCount++;
+    }
+    if (restoredCount > 0) {
+      this.savePersistentCache();
+    }
+    return restoredCount;
   }
 
   /**

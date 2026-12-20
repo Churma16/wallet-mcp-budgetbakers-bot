@@ -101,4 +101,74 @@ describe('executeChatCompletionWithFallback hook behavior', () => {
     expect(result.responseText).toContain('GENERAL_REPLY');
     expect(mockPost).toHaveBeenCalledTimes(2);
   });
+
+  it('falls back to the next candidate model when the client aborts with CanceledError', async () => {
+    const canceledError: any = new Error('canceled');
+    canceledError.name = 'CanceledError';
+    canceledError.code = 'ERR_CANCELED';
+
+    const mockPost = vi
+      .fn()
+      .mockRejectedValueOnce(canceledError)
+      .mockResolvedValueOnce({
+        data: {
+          choices: [{ message: { content: JSON.stringify({ action: 'CREATE_RECORD' }) } }],
+        },
+      });
+
+    const fallbackEvents: ModelFallbackEvent[] = [];
+
+    const result = await executeChatCompletionWithFallback(
+      { post: mockPost } as any,
+      ['gemini-only', 'gemini-3-flash-preview'],
+      'custom',
+      5000,
+      [{ role: 'user', content: 'bayar listrik 200rb' }],
+      'Client Abort Fallback Test',
+      true,
+      async event => {
+        fallbackEvents.push(event);
+      }
+    );
+
+    expect(result.responseText).toContain('CREATE_RECORD');
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(fallbackEvents).toHaveLength(1);
+    expect(fallbackEvents[0].nextModel).toBe('gemini-3-flash-preview');
+  });
+
+  it('reports a descriptive client timeout message and tries the fallback model', async () => {
+    const abortError: any = new Error('canceled');
+    abortError.name = 'CanceledError';
+    abortError.code = 'ERR_CANCELED';
+
+    const mockPost = vi.fn().mockImplementationOnce((_url: string, _payload: unknown, config: any) => {
+      return new Promise((_resolve, reject) => {
+        config.signal.addEventListener('abort', () => reject(abortError));
+      });
+    }).mockResolvedValueOnce({
+      data: {
+        choices: [{ message: { content: JSON.stringify({ action: 'GENERAL_REPLY' }) } }],
+      },
+    });
+
+    const fallbackEvents: ModelFallbackEvent[] = [];
+
+    const result = await executeChatCompletionWithFallback(
+      { post: mockPost } as any,
+      ['gemini-only', 'gemini-3-flash-preview'],
+      'custom',
+      20,
+      [{ role: 'user', content: 'halo' }],
+      'Client Timeout Fallback Test',
+      true,
+      async event => {
+        fallbackEvents.push(event);
+      }
+    );
+
+    expect(result.responseText).toContain('GENERAL_REPLY');
+    expect(fallbackEvents).toHaveLength(1);
+    expect(fallbackEvents[0].reason.toLowerCase()).toContain('timed out');
+  });
 });

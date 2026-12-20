@@ -312,6 +312,212 @@ describe('Email AI Error Propagation, Retry DLQ, and Idempotency', () => {
         fs.rmSync(cacheDir, { recursive: true, force: true });
       }
     });
+
+    it('re-queues DLQ records for a fresh extraction attempt without duplicating tickets', async () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-requeue-'));
+      const recordedDlqItems: DeadLetterQueueItem[] = [];
+      let callbackAttempts = 0;
+
+      const messageId = 'dlq-requeue@example.com';
+      const rawEmail = buildRawEmail(
+        messageId,
+        'Notifikasi Transaksi',
+        'notifications@bankmandiri.co.id',
+        'Nominal: Rp 99.000\nNo. Referensi: REF-DLQ-77'
+      );
+
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => {
+            callbackAttempts += 1;
+            if (callbackAttempts <= 3) {
+              throw new Error('Transient timeout attempt');
+            }
+          },
+          cacheDir,
+          undefined,
+          undefined,
+          3,
+          dlqItem => {
+            recordedDlqItems.push(dlqItem);
+          }
+        );
+
+        (service as any).imapClient = {
+          usable: true,
+          search: async () => [1],
+          fetchOne: async () => ({
+            source: rawEmail,
+            internalDate: new Date(),
+            envelope: { from: [{ address: 'notifications@bankmandiri.co.id' }], messageId: `<${messageId}>` },
+          }),
+        };
+
+        for (let scan = 0; scan < 3; scan++) {
+          await service.scanRecentMessages();
+        }
+        expect(service.getDeadLetterQueue()).toHaveLength(1);
+        expect(recordedDlqItems).toHaveLength(1);
+        expect(service.isMessageAlreadyProcessed(messageId)).toBe(true);
+
+        const requeuedItems = service.retryDeadLetterQueue();
+        expect(requeuedItems).toHaveLength(1);
+        expect(requeuedItems[0].messageId).toBe(`<${messageId}>`);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+        expect(service.getFailedAttemptCount(messageId)).toBe(0);
+        expect(service.isMessageAlreadyProcessed(messageId)).toBe(false);
+
+        await service.scanRecentMessages();
+        expect(callbackAttempts).toBe(4);
+        expect(service.isMessageAlreadyProcessed(messageId)).toBe(true);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('returns zero when asked to retry an empty DLQ', () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-empty-'));
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => undefined,
+          cacheDir
+        );
+        expect(service.retryDeadLetterQueue()).toEqual([]);
+        expect(service.getOldestDeadLetterAgeMinutes()).toBeNull();
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('restores unprocessed DLQ items that the retry scan could not reach', () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-restore-'));
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => undefined,
+          cacheDir
+        );
+
+        const dlqItem: DeadLetterQueueItem = {
+          messageId: '<old-failure@example.com>',
+          subject: 'Pembayaran Berhasil!',
+          sender: 'noreply.livin@bankmandiri.co.id',
+          date: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+          attempts: 3,
+          lastError: 'Error: custom error (gemini-only): canceled',
+          failedAt: new Date().toISOString(),
+        };
+        (service as any).deadLetterQueue = [dlqItem];
+
+        expect(service.getOldestDeadLetterAgeMinutes()).toBeGreaterThanOrEqual(179);
+
+        const requeued = service.retryDeadLetterQueue();
+        expect(requeued).toHaveLength(1);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+
+        // Scan could not reach the email (IMAP unavailable) -> put it back.
+        const restored = service.restoreDeadLetterQueueItems(requeued);
+        expect(restored).toBe(1);
+        expect(service.getDeadLetterQueue()).toHaveLength(1);
+        expect(service.getDeadLetterQueue()[0].messageId).toBe('<old-failure@example.com>');
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('does not restore a DLQ item that the retry scan already processed successfully', () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-processed-'));
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => undefined,
+          cacheDir
+        );
+
+        const dlqItem: DeadLetterQueueItem = {
+          messageId: '<success@example.com>',
+          subject: 'Pembayaran Berhasil!',
+          sender: 'noreply.livin@bankmandiri.co.id',
+          date: new Date().toISOString(),
+          attempts: 3,
+          lastError: 'Error: custom error (gemini-only): canceled',
+          failedAt: new Date().toISOString(),
+        };
+        (service as any).deadLetterQueue = [dlqItem];
+
+        const requeued = service.retryDeadLetterQueue();
+        service.markMessageAsProcessed('<success@example.com>');
+
+        expect(service.restoreDeadLetterQueueItems(requeued)).toBe(0);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('persists cleared DLQ and processed marks across a service restart', () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-persist-'));
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => undefined,
+          cacheDir
+        );
+
+        const messageId = '<persisted@example.com>';
+        (service as any).deadLetterQueue = [
+          {
+            messageId,
+            subject: 'Pembayaran Berhasil!',
+            sender: 'noreply.livin@bankmandiri.co.id',
+            date: new Date().toISOString(),
+            attempts: 3,
+            lastError: 'Error: custom error (gemini-only): canceled',
+            failedAt: new Date().toISOString(),
+          },
+        ];
+        service.markMessageAsProcessed(messageId);
+        service.retryDeadLetterQueue();
+
+        const restarted = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async () => undefined,
+          cacheDir
+        );
+
+        expect(restarted.getDeadLetterQueue()).toHaveLength(0);
+        expect(restarted.isMessageAlreadyProcessed(messageId)).toBe(false);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('Idempotency on Retry', () => {

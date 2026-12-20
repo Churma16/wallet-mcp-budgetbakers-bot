@@ -123,7 +123,9 @@ export async function executeChatCompletionWithFallback(
     }, 5000);
 
     const abortController = new AbortController();
+    let didClientTimeout = false;
     const timeoutTimer = setTimeout(() => {
+      didClientTimeout = true;
       abortController.abort();
     }, requestTimeoutMilliseconds);
 
@@ -233,8 +235,13 @@ export async function executeChatCompletionWithFallback(
     } catch (error: any) {
       lastEncounteredError = error;
       const executionDurationMilliseconds = Date.now() - startExecutionTimestamp;
-      const errorMessage = error?.response?.data?.error?.message || error?.message || String(error);
-      const isRecoverableModelError = isRecoverableModelExecutionError(error);
+      const rawErrorMessage = error?.response?.data?.error?.message || error?.message || String(error);
+      const errorMessage = didClientTimeout
+        ? `Request timed out after ${requestTimeoutMilliseconds}ms (client timeout, upstream may still be processing)`
+        : rawErrorMessage;
+      const didAxiosTimeout = error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT';
+      const isRecoverableModelError =
+        didClientTimeout || didAxiosTimeout || isRecoverableModelExecutionError(error);
       const hasNextFallbackModel = modelIndex + 1 < candidateModelList.length;
 
       AiTraceBuffer.getInstance().record({

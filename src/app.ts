@@ -194,7 +194,7 @@ export class Application {
           undefined,
           3,
           async dlqItem => {
-            const alertText = `⚠️ *[Gagal Ekstraksi Email]*\nEmail transaksi gagal diproses AI setelah ${dlqItem.attempts}x percobaan.\nSubjek: *${dlqItem.subject}*\nPengirim: \`${dlqItem.sender}\`\nError: \`${dlqItem.lastError}\``;
+            const alertText = `⚠️ *[Gagal Ekstraksi Email]*\nEmail transaksi gagal diproses AI setelah ${dlqItem.attempts}x percobaan.\nSubjek: *${dlqItem.subject}*\nPengirim: \`${dlqItem.sender}\`\nError: \`${dlqItem.lastError}\`\n\nKirim /retrydlq untuk mencoba ulang (mis. \`/retrydlq 2h\`).`;
             await this.context.gateway.broadcastNotification(alertText);
           }
         );

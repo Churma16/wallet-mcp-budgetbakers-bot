@@ -510,6 +510,7 @@ export const englishDictionary: ResponseDictionary = {
     commandBudgetDescription: 'Remaining budget limits',
     commandQueueDescription: 'Transactions awaiting confirmation',
     commandRescanDescription: 'Rescan missed emails & notifs',
+    commandRetryDlqDescription: 'Retry emails that failed extraction',
     commandReconciliationDescription: 'Match transactions vs bank statement',
     commandMenuDescription: 'Show quick keyboard & guide',
     commandSettingsDescription: 'Bot language, AI & system settings',

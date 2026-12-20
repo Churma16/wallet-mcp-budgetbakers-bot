@@ -124,6 +124,18 @@ export function isRecoverableModelExecutionError(error: unknown): boolean {
 
   const normalizedErrorMessage = rawErrorMessage.toLowerCase();
   const httpStatus = (error as any)?.response?.status || (error as any)?.status;
+  const errorName = String((error as any)?.name || '').toLowerCase();
+  const errorCode = String((error as any)?.code || '').toLowerCase();
+
+  // Aborted/throttled transports carry no HTTP status, so match them by identity first.
+  if (
+    errorName === 'cancelederror' ||
+    errorCode === 'err_canceled' ||
+    errorCode === 'etimedout' ||
+    errorCode === 'econnaborted'
+  ) {
+    return true;
+  }
 
   if (
     httpStatus === 408 ||
@@ -165,6 +177,7 @@ export function isRecoverableModelExecutionError(error: unknown): boolean {
     'timed out',
     'deadline',
     'abort',
+    'etimedout',
   ];
 
   return transientExecutionPatterns.some(pattern => normalizedErrorMessage.includes(pattern));
