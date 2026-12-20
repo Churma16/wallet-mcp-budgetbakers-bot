@@ -43,7 +43,8 @@ export function extractPositiveAmount(rawAmount: unknown): number {
  */
 export function parseStatementExtractionResponse(
   rawText: string,
-  seenFingerprints: Set<string> = new Set<string>()
+  seenFingerprints: Set<string> = new Set<string>(),
+  fallbackDate?: string
 ): BankMutationItem[] {
   let cleanText = rawText.trim();
 
@@ -99,8 +100,10 @@ export function parseStatementExtractionResponse(
     // Date
     let date = String(raw.date || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      // If partial date or missing, fallback to today's local date in the application timezone
-      date = getCurrentLocalDateString(new Date(), getApplicationTimezone());
+      // If partial date or missing, prefer inherited date from previous screenshot before local today
+      date = fallbackDate && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)
+        ? fallbackDate
+        : getCurrentLocalDateString(new Date(), getApplicationTimezone());
     }
 
     // Counterparty

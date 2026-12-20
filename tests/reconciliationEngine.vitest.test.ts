@@ -1513,11 +1513,25 @@ describe('Provider Statement Processing Coverage', () => {
     expect(parseStatementExtractionResponse(JSON.stringify({ mutations: 'not-array' }))).toEqual([]);
     expect(parseStatementExtractionResponse(JSON.stringify({ other: 123 }))).toEqual([]);
 
-    const textWithJson = 'Result: {"mutations": [{"amount": 10000, "direction": "CREDIT", "date": "invalid-date"}]}';
-    const parsed = parseStatementExtractionResponse(textWithJson);
-    expect(parsed.length).toBe(1);
-    expect(parsed[0].direction).toBe('CREDIT');
-    expect(parsed[0].date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    vi.useFakeTimers();
+    try {
+      // 2026-12-20T17:30:00Z is 2026-12-21 00:30 WIB (Asia/Jakarta)
+      vi.setSystemTime(new Date('2026-12-20T17:30:00Z'));
+      const textWithJson = 'Result: {"mutations": [{"amount": 10000, "direction": "CREDIT", "date": "invalid-date"}]}';
+      const parsed = parseStatementExtractionResponse(textWithJson);
+      expect(parsed.length).toBe(1);
+      expect(parsed[0].direction).toBe('CREDIT');
+      expect(parsed[0].date).toBe('2026-12-21');
+
+      const parsedWithFallback = parseStatementExtractionResponse(
+        textWithJson,
+        new Set<string>(),
+        '2026-12-19'
+      );
+      expect(parsedWithFallback[0].date).toBe('2026-12-19');
+    } finally {
+      vi.useRealTimers();
+    }
 
     const zeroAmount = JSON.stringify({
       mutations: [

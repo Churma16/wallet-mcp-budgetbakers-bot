@@ -278,7 +278,11 @@ export class OpenAiCompatibleAiProvider implements FinancialAiProvider {
         options
       );
 
-      const parsed = parseStatementExtractionResponse(result.responseText, seenFingerprints);
+      const parsed = parseStatementExtractionResponse(
+        result.responseText,
+        seenFingerprints,
+        i > 0 ? lastExtractedDate : undefined
+      );
       if (parsed.length > 0) {
         lastExtractedDate = parsed[parsed.length - 1].date;
       }
