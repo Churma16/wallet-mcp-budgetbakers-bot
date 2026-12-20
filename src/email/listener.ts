@@ -17,6 +17,9 @@ import { applicationLogger } from '../lib/logger.js';
 import { InboundReferenceRegistry } from '../core/referenceRegistry.js';
 import { PrometheusMetricsRegistry } from '../observability/index.js';
 
+/** Widest retry window used when Dead Letter Queue dates are unparseable (7 days). */
+const MAX_DEAD_LETTER_LOOKBACK_MINUTES = 7 * 24 * 60;
+
 export type {
   GateEvaluationResult,
   EmailTransactionDetectedEvent,
@@ -371,13 +374,16 @@ export class EmailListenerService {
     }
     let oldestTimestamp = Number.POSITIVE_INFINITY;
     for (const dlqItem of this.deadLetterQueue) {
-      const parsed = Date.parse(dlqItem.date);
-      if (!Number.isNaN(parsed)) {
-        oldestTimestamp = Math.min(oldestTimestamp, parsed);
+      const emailDate = Date.parse(dlqItem.date);
+      const failedAt = Date.parse(dlqItem.failedAt);
+      const candidate = !Number.isNaN(emailDate) ? emailDate : failedAt;
+      if (!Number.isNaN(candidate)) {
+        oldestTimestamp = Math.min(oldestTimestamp, candidate);
       }
     }
     if (!Number.isFinite(oldestTimestamp)) {
-      return 0;
+      // Unknown ages: fall back to the widest safe window instead of a tiny one.
+      return MAX_DEAD_LETTER_LOOKBACK_MINUTES;
     }
     return Math.max(0, Math.ceil((Date.now() - oldestTimestamp) / 60000));
   }
@@ -416,6 +422,9 @@ export class EmailListenerService {
     let restoredCount = 0;
     for (const item of items) {
       if (this.isMessageAlreadyProcessed(item.messageId)) {
+        continue;
+      }
+      if (this.isMessageInFlight(item.messageId)) {
         continue;
       }
       if (this.deadLetterQueue.some(existing => existing.messageId === item.messageId)) {
