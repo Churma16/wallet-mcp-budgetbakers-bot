@@ -847,6 +847,45 @@ export class TelegramMessagingAdapter implements MessagingAdapter {
           textPayload: `${isConfirm ? 'ya' : 'batal'} #${ticketId}`,
           replyToMessageId: ctx.callbackQuery.message ? String(ctx.callbackQuery.message.message_id) : undefined,
         });
+      } else if (callbackData.startsWith('ac:')) {
+        const chatId = String(ctx.chat?.id);
+        const senderIdentifier = ctx.from?.id ? String(ctx.from.id) : chatId;
+        const replyToMessageId = ctx.callbackQuery.message
+          ? String(ctx.callbackQuery.message.message_id)
+          : undefined;
+        await ctx.answerCallbackQuery();
+
+        let dispatchedPayload: string | undefined;
+        if (callbackData.startsWith('ac:s:')) {
+          const rest = callbackData.slice('ac:s:'.length);
+          const colonIdx = rest.indexOf(':');
+          if (colonIdx > 0) {
+            const ticketId = rest.slice(0, colonIdx);
+            const accountId = rest.slice(colonIdx + 1);
+            dispatchedPayload = `/acc_select ${ticketId} ${accountId}`;
+          }
+        } else if (callbackData.startsWith('ac:c:')) {
+          const ticketId = callbackData.slice('ac:c:'.length);
+          if (ticketId) {
+            dispatchedPayload = `/acc_cancel ${ticketId}`;
+          }
+        }
+
+        if (dispatchedPayload) {
+          try {
+            await ctx.editMessageReplyMarkup({ reply_markup: undefined });
+          } catch {
+            // ignore edit errors
+          }
+          await this.onUserMessageReceived({
+            channel: 'telegram',
+            messageType: 'text',
+            chatIdentifier: chatId,
+            senderIdentifier,
+            textPayload: dispatchedPayload,
+            replyToMessageId,
+          });
+        }
       } else if (callbackData.startsWith('recon:')) {
         if (callbackData === 'recon:noop') {
           await ctx.answerCallbackQuery();

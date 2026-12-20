@@ -17,6 +17,7 @@ import {
   MessagingGatewayService,
   SupportedMessengerChannel,
 } from '../../gateway/index.js';
+import { createTelegramAccountClarificationInlineKeyboard } from '../../gateway/telegramMenu.js';
 import {
   AccountResolutionIssue,
   validateAndSanitizeFinancialRecords,
@@ -153,11 +154,19 @@ export class AccountClarificationHandler {
       return false;
     }
 
-    const sendPromise = this.messagingGateway.sendMessage(
-      channel,
-      chatIdentifier,
-      promptContent
-    );
+    const dictionary = getDictionary();
+    const replyMarkup =
+      channel === 'telegram' && activeDraft.candidateAccounts.length > 0
+        ? createTelegramAccountClarificationInlineKeyboard(
+            ticketId,
+            activeDraft.candidateAccounts,
+            dictionary.languageCode === 'en' ? 'en' : 'id'
+          )
+        : undefined;
+
+    const sendPromise = replyMarkup
+      ? this.messagingGateway.sendMessage(channel, chatIdentifier, promptContent, { replyMarkup })
+      : this.messagingGateway.sendMessage(channel, chatIdentifier, promptContent);
     const settledPromise = sendPromise.then(
       () => {},
       () => {}
@@ -258,34 +267,8 @@ export class AccountClarificationHandler {
     }
 
     if (draftState === 'PROCESSING') {
-      if (
-        (isGenericCancellationRequest || isTargetedCancellationRequest) &&
-        !this.dispatchLockedTicketIds.has(pendingDraft.ticketId)
-      ) {
-        this.pendingTransactionManager.releaseProcessingAccountSelectionDraft(pendingDraft.ticketId);
-        const cancelledDraft = this.pendingTransactionManager.rejectPendingAccountSelectionDraft(
-          pendingDraft.ticketId
-        );
-
-        // Serialize prompt delivery and cancellation: if prompt delivery is currently in flight,
-        // await it to settle before emitting the cancellation acknowledgement so the cancellation
-        // is guaranteed to be the final user-visible message.
-        const inFlightDelivery = this.promptDeliveryPromises.get(pendingDraft.ticketId);
-        if (inFlightDelivery) {
-          await inFlightDelivery;
-        }
-
-        if (cancelledDraft) {
-          await this.messagingGateway.sendMessage(
-            event.channel,
-            event.chatIdentifier,
-            formatAccountSelectionCancellation(cancelledDraft)
-          );
-          applicationLogger.info(
-            `[Account Clarification] Draft #${cancelledDraft.ticketId} cancelled before Wallet dispatch.`
-          );
-        }
-        return true;
+      if (isGenericCancellationRequest || isTargetedCancellationRequest) {
+        return await this.cancelPendingDraft(event, pendingDraft, 'PROCESSING');
       }
 
       await this.messagingGateway.sendMessage(
@@ -297,24 +280,7 @@ export class AccountClarificationHandler {
     }
 
     if (isGenericCancellationRequest || isTargetedCancellationRequest) {
-      const cancelledDraft = this.pendingTransactionManager.rejectPendingAccountSelectionDraft(
-        pendingDraft.ticketId
-      );
-      const inFlightDelivery = this.promptDeliveryPromises.get(pendingDraft.ticketId);
-      if (inFlightDelivery) {
-        await inFlightDelivery;
-      }
-      if (cancelledDraft) {
-        await this.messagingGateway.sendMessage(
-          event.channel,
-          event.chatIdentifier,
-          formatAccountSelectionCancellation(cancelledDraft)
-        );
-        applicationLogger.info(
-          `[Account Clarification] Draft #${cancelledDraft.ticketId} cancelled before Wallet dispatch.`
-        );
-      }
-      return true;
+      return await this.cancelPendingDraft(event, pendingDraft, 'PENDING');
     }
 
     const claimedDraft = this.pendingTransactionManager.claimPendingAccountSelectionDraft(
@@ -385,6 +351,169 @@ export class AccountClarificationHandler {
       return true;
     }
 
+    return await this.applySelectedAccountAndContinue(
+      event,
+      claimedDraft,
+      selectedAccount,
+      processingStartTimestamp
+    );
+  }
+
+  /**
+   * Handles user tapping a Telegram inline account button for a pending clarification draft.
+   */
+  public async handleAccountSelectionCallback(
+    event: IncomingUserMessageEvent,
+    ticketId: number,
+    accountId: string,
+    processingStartTimestamp: number
+  ): Promise<boolean> {
+    if (!this.supportsAccountSelectionDrafts()) {
+      return false;
+    }
+
+    const dictionary = getDictionary();
+    const pendingDraft = this.pendingTransactionManager.getPendingAccountSelectionDraft(ticketId);
+    if (!pendingDraft || !this.isDraftScopedToEvent(pendingDraft, event)) {
+      const expiredMessage = dictionary.languageCode === 'en'
+        ? `⚠️ Transaction draft #${ticketId} was not found or has already expired.`
+        : `⚠️ Draft transaksi #${ticketId} tidak ditemukan atau sudah berakhir.`;
+      await this.messagingGateway.sendMessage(event.channel, event.chatIdentifier, expiredMessage);
+      return true;
+    }
+
+    const draftState = this.pendingTransactionManager.getPendingAccountSelectionDraftState(
+      pendingDraft.ticketId
+    );
+    if (draftState === 'UNKNOWN') {
+      await this.remindUnknownDraftReconciliation(event, pendingDraft);
+      return true;
+    }
+    if (draftState === 'PROCESSING') {
+      await this.messagingGateway.sendMessage(
+        event.channel,
+        event.chatIdentifier,
+        formatAccountSelectionProcessing(pendingDraft)
+      );
+      return true;
+    }
+
+    const claimedDraft = this.pendingTransactionManager.claimPendingAccountSelectionDraft(
+      pendingDraft.ticketId
+    );
+    if (!claimedDraft) {
+      await this.messagingGateway.sendMessage(
+        event.channel,
+        event.chatIdentifier,
+        formatAccountSelectionProcessing(pendingDraft)
+      );
+      return true;
+    }
+
+    const selectedAccount = claimedDraft.candidateAccounts.find(
+      candidate => candidate.id === accountId
+    );
+    if (!selectedAccount) {
+      this.pendingTransactionManager.releaseProcessingAccountSelectionDraft(claimedDraft.ticketId);
+      const invalidMessage = dictionary.languageCode === 'en'
+        ? `⚠️ Account option is no longer valid for draft #${claimedDraft.ticketId}.`
+        : `⚠️ Pilihan akun tidak valid untuk draft #${claimedDraft.ticketId}.`;
+      await this.messagingGateway.sendMessage(event.channel, event.chatIdentifier, invalidMessage);
+      return true;
+    }
+
+    return await this.applySelectedAccountAndContinue(
+      event,
+      claimedDraft,
+      selectedAccount,
+      processingStartTimestamp
+    );
+  }
+
+  /**
+   * Handles user tapping the Telegram inline cancel button for a pending clarification draft.
+   */
+  public async handleAccountCancellationCallback(
+    event: IncomingUserMessageEvent,
+    ticketId: number
+  ): Promise<boolean> {
+    if (!this.supportsAccountSelectionDrafts()) {
+      return false;
+    }
+
+    const pendingDraft = this.pendingTransactionManager.getPendingAccountSelectionDraft(ticketId);
+    if (!pendingDraft || !this.isDraftScopedToEvent(pendingDraft, event)) {
+      const dictionary = getDictionary();
+      const expiredMessage = dictionary.languageCode === 'en'
+        ? `⚠️ Transaction draft #${ticketId} was not found or has already expired.`
+        : `⚠️ Draft transaksi #${ticketId} tidak ditemukan atau sudah berakhir.`;
+      await this.messagingGateway.sendMessage(event.channel, event.chatIdentifier, expiredMessage);
+      return true;
+    }
+
+    const draftState = this.pendingTransactionManager.getPendingAccountSelectionDraftState(
+      pendingDraft.ticketId
+    );
+    if (draftState === 'UNKNOWN') {
+      await this.remindUnknownDraftReconciliation(event, pendingDraft);
+      return true;
+    }
+
+    return await this.cancelPendingDraft(
+      event,
+      pendingDraft,
+      draftState === 'PROCESSING' ? 'PROCESSING' : 'PENDING'
+    );
+  }
+
+  private async cancelPendingDraft(
+    event: IncomingUserMessageEvent,
+    pendingDraft: PendingAccountSelectionDraft,
+    draftState: 'PENDING' | 'PROCESSING'
+  ): Promise<boolean> {
+    if (draftState === 'PROCESSING') {
+      if (this.dispatchLockedTicketIds.has(pendingDraft.ticketId)) {
+        await this.messagingGateway.sendMessage(
+          event.channel,
+          event.chatIdentifier,
+          formatAccountSelectionProcessing(pendingDraft)
+        );
+        return true;
+      }
+      this.pendingTransactionManager.releaseProcessingAccountSelectionDraft(pendingDraft.ticketId);
+    }
+
+    const cancelledDraft = this.pendingTransactionManager.rejectPendingAccountSelectionDraft(
+      pendingDraft.ticketId
+    );
+
+    // Serialize prompt delivery and cancellation: if prompt delivery is currently in flight,
+    // await it to settle before emitting the cancellation acknowledgement so the cancellation
+    // is guaranteed to be the final user-visible message.
+    const inFlightDelivery = this.promptDeliveryPromises.get(pendingDraft.ticketId);
+    if (inFlightDelivery) {
+      await inFlightDelivery;
+    }
+
+    if (cancelledDraft) {
+      await this.messagingGateway.sendMessage(
+        event.channel,
+        event.chatIdentifier,
+        formatAccountSelectionCancellation(cancelledDraft)
+      );
+      applicationLogger.info(
+        `[Account Clarification] Draft #${cancelledDraft.ticketId} cancelled before Wallet dispatch.`
+      );
+    }
+    return true;
+  }
+
+  private async applySelectedAccountAndContinue(
+    event: IncomingUserMessageEvent,
+    claimedDraft: PendingAccountSelectionDraft,
+    selectedAccount: PendingAccountSelectionCandidate,
+    processingStartTimestamp: number
+  ): Promise<boolean> {
     const updatedRecords = claimedDraft.records.map(record => ({ ...record }));
     updatedRecords[claimedDraft.pendingRecordIndex] = {
       ...updatedRecords[claimedDraft.pendingRecordIndex],
