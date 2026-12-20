@@ -1,5 +1,7 @@
 import type { BankMutationItem, MutationDirection } from '../../core/reconciliation/types.js';
+import { getApplicationTimezone } from '../../config/applicationConfig.js';
 import { parseFinancialAmount } from './amountParser.js';
+import { getCurrentLocalDateString } from './timeBoundaries.js';
 
 interface RawMutationItem {
   date?: string;
@@ -97,8 +99,8 @@ export function parseStatementExtractionResponse(
     // Date
     let date = String(raw.date || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      // If partial date or missing, fallback to today's UTC ISO date
-      date = new Date().toISOString().slice(0, 10);
+      // If partial date or missing, fallback to today's local date in the application timezone
+      date = getCurrentLocalDateString(new Date(), getApplicationTimezone());
     }
 
     // Counterparty
