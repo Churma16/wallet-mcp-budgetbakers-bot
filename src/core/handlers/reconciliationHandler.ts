@@ -79,7 +79,10 @@ export function resolveMatchingCategory(
 export class ReconciliationHandler {
   constructor(private readonly deps: ReconciliationHandlerDependencies) {}
 
-  public async handleReconciliationRequest(event: IncomingUserMessageEvent): Promise<boolean> {
+  public async handleReconciliationRequest(
+    event: IncomingUserMessageEvent,
+    options?: { onBeforeReconciliation?: () => Promise<void> | void }
+  ): Promise<boolean> {
     const rawCaption = event.textPayload || '';
     if (!isReconciliationCommand(rawCaption)) {
       return false;
@@ -167,6 +170,7 @@ export class ReconciliationHandler {
       return true;
     }
 
+    await options?.onBeforeReconciliation?.();
     return await this.executeReconciliation(event, targetAccount, imageBuffers, rawCaption);
   }
 
@@ -253,12 +257,15 @@ export class ReconciliationHandler {
    * Handles photo upload when there is an active reconciliation prompt waiting for mutation images.
    */
   public async handlePhotoUploadForActivePrompt(
-    event: IncomingUserMessageEvent
+    event: IncomingUserMessageEvent,
+    options?: { onActivePromptMatched?: () => Promise<void> | void }
   ): Promise<boolean> {
     const activePrompt = reconciliationPromptStore.getPrompt(event.chatIdentifier);
     if (!activePrompt) {
       return false;
     }
+
+    await options?.onActivePromptMatched?.();
 
     // Clean up active prompt session
     reconciliationPromptStore.deletePrompt(event.chatIdentifier);
