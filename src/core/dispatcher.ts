@@ -39,7 +39,7 @@ import {
 import { coordinateInboundTransactionCandidate } from './inboundCoordinator.js';
 import { NotificationTransactionHandler } from './handlers/inboundHandlers.js';
 import { PrometheusMetricsRegistry } from '../observability/index.js';
-import { InboundRescanService, parseRescanDurationMinutes, type InboundRescanStage } from './inboundRescanService.js';
+import { InboundRescanService, parseRescanDurationMinutes, MAX_RESCAN_DURATION_MINUTES, type InboundRescanStage } from './inboundRescanService.js';
 import { formatInboundRescanResponse } from '../wallet/formatters/inboundRescanFormatter.js';
 import { TransactionCorrelationEngine } from '../email/index.js';
 import {
@@ -180,6 +180,8 @@ export class MessageDispatcher {
 
   public readonly context: AppContext;
   public readonly recordPreparationService?: WalletRecordPreparationService;
+
+  private isDlqRetryRunning: boolean = false;
 
   constructor(
     context: AppContext,
@@ -664,46 +666,56 @@ export class MessageDispatcher {
             return;
           }
 
-          const requestedDurationArg = retryDlqMatch[1];
-          const oldestDlqAgeMinutes = emailListener.getOldestDeadLetterAgeMinutes?.() ?? null;
-          if (requestedDurationArg === undefined && oldestDlqAgeMinutes === null) {
-            await sendRetryNotice(isEnglish ? '✅ *Dead Letter Queue is empty.*' : '✅ *Antrean DLQ kosong.*');
+          if (this.isDlqRetryRunning) {
+            await sendRetryNotice(
+              isEnglish
+                ? '⚠️ *A DLQ retry is already running.* Please wait until it completes.'
+                : '⚠️ *Retry DLQ sedang berjalan.* Mohon tunggu hingga selesai.'
+            );
             return;
           }
 
-          // Without an explicit duration, scan far enough back to cover the oldest failed email.
-          const durationMinutes = parseRescanDurationMinutes(
-            requestedDurationArg ?? `${Math.max(oldestDlqAgeMinutes ?? 0, 5)}m`
-          );
-
+          // Read the age before re-queueing; retryDeadLetterQueue empties the queue.
+          const oldestDlqAgeMinutes = emailListener.getOldestDeadLetterAgeMinutes();
           const requeuedItems = emailListener.retryDeadLetterQueue();
           if (requeuedItems.length === 0) {
             await sendRetryNotice(isEnglish ? '✅ *Dead Letter Queue is empty.*' : '✅ *Antrean DLQ kosong.*');
             return;
           }
 
-          await sendRetryNotice(
-            isEnglish
-              ? `🔄 *Re-queued ${requeuedItems.length} DLQ email(s).* Rescanning last ${durationMinutes} minutes...`
-              : `🔄 *${requeuedItems.length} email DLQ dimasukkan ulang.* Memindai ulang ${durationMinutes} menit terakhir...`
+          // Always cover the oldest failed email: Gate 1 rejects anything before the scan
+          // window as EMAIL_BEFORE_STARTUP_CUTOFF and terminal-marks it, which would
+          // silently drop a retried email older than the requested duration.
+          const requestedDurationMinutes = parseRescanDurationMinutes(retryDlqMatch[1]);
+          const durationMinutes = Math.min(
+            Math.max(requestedDurationMinutes, (oldestDlqAgeMinutes ?? 0) + 5),
+            MAX_RESCAN_DURATION_MINUTES
           );
 
+          this.isDlqRetryRunning = true;
           let scanResult = { scannedUids: 0, detectedCount: 0 };
+          let restoredCount = 0;
           try {
+            await sendRetryNotice(
+              isEnglish
+                ? `🔄 *Re-queued ${requeuedItems.length} DLQ email(s).* Rescanning last ${durationMinutes} minutes...`
+                : `🔄 *${requeuedItems.length} email DLQ dimasukkan ulang.* Memindai ulang ${durationMinutes} menit terakhir...`
+            );
+
             // Keep the processed cache active so only the re-queued emails are retried.
             scanResult = await emailListener.rescanMessages(durationMinutes, {
               bypassProcessedCache: false,
             });
           } finally {
             // Any email the scan could not reach goes back to the DLQ instead of vanishing.
-            emailListener.restoreDeadLetterQueueItems?.(requeuedItems);
+            restoredCount = emailListener.restoreDeadLetterQueueItems(requeuedItems);
+            this.isDlqRetryRunning = false;
           }
 
-          const remainingCount = emailListener.getDeadLetterQueue().length;
-          const summarySuffix = remainingCount > 0
+          const summarySuffix = restoredCount > 0
             ? (isEnglish
-                ? ` ${remainingCount} email(s) are still in the DLQ (outside the scan window or scan unavailable).`
-                : ` ${remainingCount} email masih di DLQ (di luar rentang scan atau scan tidak tersedia).`)
+                ? ` ${restoredCount} email(s) were restored to the DLQ (scan unavailable or outside the window).`
+                : ` ${restoredCount} email dikembalikan ke DLQ (scan tidak tersedia atau di luar rentang).`)
             : '';
 
           await sendRetryNotice(
