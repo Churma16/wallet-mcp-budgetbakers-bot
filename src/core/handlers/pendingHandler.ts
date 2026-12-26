@@ -8,6 +8,7 @@ import {
   TransactionMessageStore,
   EnrichmentPoolService,
   isEligibleForEnrichmentPool,
+  loadCategoriesWithFallback,
 } from '../../wallet/index.js';
 import { MessagingGatewayService, IncomingUserMessageEvent } from '../../gateway/index.js';
 import { EmailListenerService } from '../../email/index.js';
@@ -157,27 +158,12 @@ export class PendingActionHandler {
         confirmationIntent.rawCustomInput ||
         confirmationIntent.customNote)
     ) {
-      const fetchCategories = async (forceRefresh: boolean = false) => {
-        if (typeof this.walletCacheService!.getOrFetchCategories === 'function') {
-          try {
-            return await this.walletCacheService!.getOrFetchCategories(forceRefresh);
-          } catch (err) {
-            applicationLogger.warn(
-              `Failed to ${forceRefresh ? 'refresh' : 'fetch'} categories in pending confirmation: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            );
-          }
-        }
-        return this.walletCacheService!.getCategories();
-      };
-
-      let categories = await fetchCategories();
+      let categories = await loadCategoriesWithFallback(this.walletCacheService);
 
       if (confirmationIntent.customCategoryId) {
         let directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
         if (!directCat && typeof this.walletCacheService.getOrFetchCategories === 'function') {
-          categories = await fetchCategories(true);
+          categories = await loadCategoriesWithFallback(this.walletCacheService, true);
           directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
         }
         if (directCat) {
@@ -212,32 +198,41 @@ export class PendingActionHandler {
         const normalize = (text: string) =>
           text.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+        const hasExplicitCategoryHint = Boolean(
+          confirmationIntent.customCategoryHint &&
+            /(?:^|\s)(?:c|cat|kategori|category):/i.test(confirmationIntent.rawCustomInput || '')
+        );
+
         const candidateHints: string[] = [];
 
-        // 1. Raw custom input stripped of leading # and punctuation: e.g. "#makan nafsu" -> "makan nafsu"
-        if (confirmationIntent.rawCustomInput) {
-          const cleanRaw = normalize(confirmationIntent.rawCustomInput.replace(/^#+/, ''));
-          if (cleanRaw) candidateHints.push(cleanRaw);
-        }
+        if (hasExplicitCategoryHint) {
+          candidateHints.push(normalize(confirmationIntent.customCategoryHint!));
+        } else {
+          // 1. Raw custom input stripped of leading # and punctuation: e.g. "#makan nafsu" -> "makan nafsu"
+          if (confirmationIntent.rawCustomInput) {
+            const cleanRaw = normalize(confirmationIntent.rawCustomInput.replace(/^#+/, ''));
+            if (cleanRaw) candidateHints.push(cleanRaw);
+          }
 
-        // 2. Combined tag + note: e.g. tag "makan" + note "nafsu" -> "makan nafsu"
-        if (confirmationIntent.customCategoryHint && confirmationIntent.customNote) {
-          const combined = normalize(
-            `${confirmationIntent.customCategoryHint} ${confirmationIntent.customNote}`
-          );
-          if (!candidateHints.includes(combined)) candidateHints.push(combined);
-        }
+          // 2. Combined tag + note: e.g. tag "makan" + note "nafsu" -> "makan nafsu"
+          if (confirmationIntent.customCategoryHint && confirmationIntent.customNote) {
+            const combined = normalize(
+              `${confirmationIntent.customCategoryHint} ${confirmationIntent.customNote}`
+            );
+            if (!candidateHints.includes(combined)) candidateHints.push(combined);
+          }
 
-        // 3. Normalized category hint alone: e.g. "makan-nafsu" -> "makan nafsu", or "makan"
-        if (confirmationIntent.customCategoryHint) {
-          const normalizedHint = normalize(confirmationIntent.customCategoryHint);
-          if (!candidateHints.includes(normalizedHint)) candidateHints.push(normalizedHint);
-        }
+          // 3. Normalized category hint alone: e.g. "makan-nafsu" -> "makan nafsu", or "makan"
+          if (confirmationIntent.customCategoryHint) {
+            const normalizedHint = normalize(confirmationIntent.customCategoryHint);
+            if (!candidateHints.includes(normalizedHint)) candidateHints.push(normalizedHint);
+          }
 
-        // 4. Custom note alone (e.g. "Ya 2: Makan Nafsu")
-        if (confirmationIntent.customNote) {
-          const normalizedNote = normalize(confirmationIntent.customNote);
-          if (!candidateHints.includes(normalizedNote)) candidateHints.push(normalizedNote);
+          // 4. Custom note alone (e.g. "Ya 2: Makan Nafsu")
+          if (confirmationIntent.customNote) {
+            const normalizedNote = normalize(confirmationIntent.customNote);
+            if (!candidateHints.includes(normalizedNote)) candidateHints.push(normalizedNote);
+          }
         }
 
         const matchCategory = (categoryList: typeof categories) => {
@@ -292,7 +287,7 @@ export class PendingActionHandler {
           confirmationIntent.customCategoryHint &&
           typeof this.walletCacheService.getOrFetchCategories === 'function'
         ) {
-          categories = await fetchCategories(true);
+          categories = await loadCategoriesWithFallback(this.walletCacheService, true);
           matchedCat = matchCategory(categories);
         }
 
@@ -317,17 +312,14 @@ export class PendingActionHandler {
               effectiveCustomTags = undefined;
             }
           }
-        } else if (
-          confirmationIntent.customCategoryHint &&
-          /(?:^|\s)(?:c|cat|kategori|category):/i.test(confirmationIntent.rawCustomInput || '')
-        ) {
+        } else if (hasExplicitCategoryHint) {
           for (const item of itemsToRecord) {
             this.pendingTransactionManager.releaseProcessingTransaction(item.ticketId);
           }
           await this.messagingGateway.sendMessage(
             event.channel,
             event.chatIdentifier,
-            getDictionary().errors.recordEditCategoryNotFound(confirmationIntent.customCategoryHint)
+            getDictionary().errors.recordEditCategoryNotFound(confirmationIntent.customCategoryHint!)
           );
           return true;
         }

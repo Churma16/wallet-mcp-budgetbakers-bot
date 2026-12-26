@@ -12,6 +12,7 @@ import {
   resolveRecordDateEdit,
   TransactionMessageStore,
   FILTER_ERROR_REASONS,
+  loadCategoriesWithFallback,
 } from '../../wallet/index.js';
 import { resolveSemanticAccountHint, inferCategoryFromText, FinancialAiProvider } from '../../brain/index.js';
 import type { CategoryContextService } from '../../brain/category/categoryContext.js';
@@ -211,7 +212,7 @@ export class ModifyRecordHandler {
         .filter(Boolean)
         .join(' ');
 
-      const categories = await this.loadCategories();
+      const categories = await loadCategoriesWithFallback(this.walletCacheService);
       const autoCategory = await inferCategoryFromText(
         textToClassify,
         categories,
@@ -245,10 +246,10 @@ export class ModifyRecordHandler {
         resolvedCategoryName = mapping.categoryName;
       }
     } else if (editCommand.categoryName && !clearFields.includes('categoryId')) {
-      let categories = await this.loadCategories();
+      let categories = await loadCategoriesWithFallback(this.walletCacheService);
       let match = this.findAssignableCategory(editCommand.categoryName, categories);
       if (!match && typeof this.walletCacheService.getOrFetchCategories === 'function') {
-        categories = await this.loadCategories(true);
+        categories = await loadCategoriesWithFallback(this.walletCacheService, true);
         match = this.findAssignableCategory(editCommand.categoryName, categories);
       }
       if (!match) {
@@ -470,21 +471,6 @@ export class ModifyRecordHandler {
       );
       return true;
     }
-  }
-
-  private async loadCategories(forceRefresh: boolean = false): Promise<WalletCategoryItem[]> {
-    if (typeof this.walletCacheService.getOrFetchCategories === 'function') {
-      try {
-        return await this.walletCacheService.getOrFetchCategories(forceRefresh);
-      } catch (err) {
-        applicationLogger.warn(
-          `Failed to ${forceRefresh ? 'refresh' : 'fetch'} categories: ${
-            err instanceof Error ? err.message : String(err)
-          }`
-        );
-      }
-    }
-    return this.walletCacheService.getCategories();
   }
 
   private findAssignableCategory(
