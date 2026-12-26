@@ -370,6 +370,69 @@ describe('ModifyRecordHandler', () => {
     expect(sentMessage).toContain('tidak ditemukan atau tidak dapat digunakan');
   });
 
+  it('force-refreshes categories when user-specified category is missing from stale cache', async () => {
+    store.recordMessageMapping('bot-msg-stale', {
+      recordId: 'rec-stale',
+      accountId: 'acc-bca',
+    });
+
+    const refreshedCategories: WalletCategoryItem[] = [
+      ...sampleCategories,
+      { id: 'cat-minum-nafsu', name: 'Minum Nafsu', group: { id: 'food', name: 'Food' }, isAssignable: true },
+    ];
+
+    (mockCache as any).getOrFetchCategories = vi.fn(async (forceRefresh?: boolean) =>
+      forceRefresh ? refreshedCategories : sampleCategories
+    );
+
+    const event: IncomingUserMessageEvent = {
+      channel: 'telegram',
+      senderIdentifier: 'user-1',
+      chatIdentifier: 'chat-1',
+      messageType: 'text',
+      textPayload: 'c: minum nafsu',
+      replyToMessageId: 'bot-msg-stale',
+    };
+
+    const handled = await handler.handleModifyRecordReply(event, Date.now());
+    expect(handled).toBe(true);
+    expect((mockCache as any).getOrFetchCategories).toHaveBeenCalledWith(false);
+    expect((mockCache as any).getOrFetchCategories).toHaveBeenCalledWith(true);
+    expect(mockClient.patchRecords).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'rec-stale',
+        categoryId: 'cat-minum-nafsu',
+      }),
+    ]);
+  });
+
+  it('falls back to cached categories and reports not found when force-refresh fails', async () => {
+    store.recordMessageMapping('bot-msg-refresh-fail', {
+      recordId: 'rec-refresh-fail',
+      accountId: 'acc-bca',
+    });
+
+    (mockCache as any).getOrFetchCategories = vi.fn(async (forceRefresh?: boolean) => {
+      if (forceRefresh) throw new Error('MCP temporarily unavailable');
+      return sampleCategories;
+    });
+
+    const event: IncomingUserMessageEvent = {
+      channel: 'telegram',
+      senderIdentifier: 'user-1',
+      chatIdentifier: 'chat-1',
+      messageType: 'text',
+      textPayload: 'c: Minum Nafsu',
+      replyToMessageId: 'bot-msg-refresh-fail',
+    };
+
+    const handled = await handler.handleModifyRecordReply(event, Date.now());
+    expect(handled).toBe(true);
+    expect(mockClient.patchRecords).not.toHaveBeenCalled();
+    const sentMessage = (mockGateway.sendMessage as any).mock.calls[0][2];
+    expect(sentMessage).toContain('tidak ditemukan atau tidak dapat digunakan');
+  });
+
   it('handles MCP patch failure and informs user', async () => {
     store.recordMessageMapping('bot-msg-4', {
       recordId: 'rec-404',

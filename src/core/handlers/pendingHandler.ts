@@ -157,10 +157,29 @@ export class PendingActionHandler {
         confirmationIntent.rawCustomInput ||
         confirmationIntent.customNote)
     ) {
-      const categories = this.walletCacheService.getCategories();
+      const fetchCategories = async (forceRefresh: boolean = false) => {
+        if (typeof this.walletCacheService!.getOrFetchCategories === 'function') {
+          try {
+            return await this.walletCacheService!.getOrFetchCategories(forceRefresh);
+          } catch (err) {
+            applicationLogger.warn(
+              `Failed to ${forceRefresh ? 'refresh' : 'fetch'} categories in pending confirmation: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+        }
+        return this.walletCacheService!.getCategories();
+      };
+
+      let categories = await fetchCategories();
 
       if (confirmationIntent.customCategoryId) {
-        const directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
+        let directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
+        if (!directCat && typeof this.walletCacheService.getOrFetchCategories === 'function') {
+          categories = await fetchCategories(true);
+          directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
+        }
         if (directCat) {
           for (const item of itemsToRecord) {
             item.matchedCategoryId = directCat.id;
@@ -221,46 +240,60 @@ export class PendingActionHandler {
           if (!candidateHints.includes(normalizedNote)) candidateHints.push(normalizedNote);
         }
 
-        // Priority A: EXACT match across all categories
-        let matchedCat: (typeof categories)[0] | undefined;
-        for (const hint of candidateHints) {
-          matchedCat = categories.find(c => normalize(c.name) === hint);
-          if (matchedCat) break;
-        }
-
-        // Priority B: If hint matches a full word boundary in category name
-        if (!matchedCat) {
+        const matchCategory = (categoryList: typeof categories) => {
+          // Priority A: EXACT match across all categories
+          let found: (typeof categoryList)[0] | undefined;
           for (const hint of candidateHints) {
-            const escaped = hint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const wordRegex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
+            found = categoryList.find(c => normalize(c.name) === hint);
+            if (found) break;
+          }
 
-            // Check if any current item category already satisfies the word boundary hint
+          // Priority B: If hint matches a full word boundary in category name
+          if (!found) {
+            for (const hint of candidateHints) {
+              const escaped = hint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const wordRegex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
+
+              // Check if any current item category already satisfies the word boundary hint
+              const alreadySatisfiedCat = itemsToRecord
+                .map(item => categoryList.find(c => c.id === item.matchedCategoryId))
+                .find(cat => cat && wordRegex.test(normalize(cat.name)));
+
+              if (alreadySatisfiedCat) {
+                found = alreadySatisfiedCat;
+                break;
+              }
+
+              found = categoryList.find(c => wordRegex.test(normalize(c.name)));
+              if (found) break;
+            }
+          }
+
+          // Priority C: Substring match only for explicit category hints (not generic notes)
+          if (!found && confirmationIntent.customCategoryHint) {
+            const hint = normalize(confirmationIntent.customCategoryHint);
             const alreadySatisfiedCat = itemsToRecord
-              .map(item => categories.find(c => c.id === item.matchedCategoryId))
-              .find(cat => cat && wordRegex.test(normalize(cat.name)));
+              .map(item => categoryList.find(c => c.id === item.matchedCategoryId))
+              .find(cat => cat && normalize(cat.name).includes(hint));
 
             if (alreadySatisfiedCat) {
-              matchedCat = alreadySatisfiedCat;
-              break;
+              found = alreadySatisfiedCat;
+            } else {
+              found = categoryList.find(c => normalize(c.name).includes(hint));
             }
-
-            matchedCat = categories.find(c => wordRegex.test(normalize(c.name)));
-            if (matchedCat) break;
           }
-        }
 
-        // Priority C: Substring match only for explicit category hints (not generic notes)
-        if (!matchedCat && confirmationIntent.customCategoryHint) {
-          const hint = normalize(confirmationIntent.customCategoryHint);
-          const alreadySatisfiedCat = itemsToRecord
-            .map(item => categories.find(c => c.id === item.matchedCategoryId))
-            .find(cat => cat && normalize(cat.name).includes(hint));
+          return found;
+        };
 
-          if (alreadySatisfiedCat) {
-            matchedCat = alreadySatisfiedCat;
-          } else {
-            matchedCat = categories.find(c => normalize(c.name).includes(hint));
-          }
+        let matchedCat = matchCategory(categories);
+        if (
+          !matchedCat &&
+          confirmationIntent.customCategoryHint &&
+          typeof this.walletCacheService.getOrFetchCategories === 'function'
+        ) {
+          categories = await fetchCategories(true);
+          matchedCat = matchCategory(categories);
         }
 
         if (matchedCat) {
@@ -284,6 +317,19 @@ export class PendingActionHandler {
               effectiveCustomTags = undefined;
             }
           }
+        } else if (
+          confirmationIntent.customCategoryHint &&
+          /(?:^|\s)(?:c|cat|kategori|category):/i.test(confirmationIntent.rawCustomInput || '')
+        ) {
+          for (const item of itemsToRecord) {
+            this.pendingTransactionManager.releaseProcessingTransaction(item.ticketId);
+          }
+          await this.messagingGateway.sendMessage(
+            event.channel,
+            event.chatIdentifier,
+            getDictionary().errors.recordEditCategoryNotFound(confirmationIntent.customCategoryHint)
+          );
+          return true;
         }
       }
     }

@@ -211,9 +211,10 @@ export class ModifyRecordHandler {
         .filter(Boolean)
         .join(' ');
 
+      const categories = await this.loadCategories();
       const autoCategory = await inferCategoryFromText(
         textToClassify,
-        this.walletCacheService.getCategories(),
+        categories,
         this.financialAiProvider,
         this.categoryContextService?.getConfiguration().categoryRules
       );
@@ -244,7 +245,12 @@ export class ModifyRecordHandler {
         resolvedCategoryName = mapping.categoryName;
       }
     } else if (editCommand.categoryName && !clearFields.includes('categoryId')) {
-      const match = this.findAssignableCategory(editCommand.categoryName);
+      let categories = await this.loadCategories();
+      let match = this.findAssignableCategory(editCommand.categoryName, categories);
+      if (!match && typeof this.walletCacheService.getOrFetchCategories === 'function') {
+        categories = await this.loadCategories(true);
+        match = this.findAssignableCategory(editCommand.categoryName, categories);
+      }
       if (!match) {
         await this.messagingGateway.sendMessage(
           event.channel,
@@ -466,8 +472,25 @@ export class ModifyRecordHandler {
     }
   }
 
-  private findAssignableCategory(nameOrIdHint: string): WalletCategoryItem | undefined {
-    const categories = this.walletCacheService.getCategories();
+  private async loadCategories(forceRefresh: boolean = false): Promise<WalletCategoryItem[]> {
+    if (typeof this.walletCacheService.getOrFetchCategories === 'function') {
+      try {
+        return await this.walletCacheService.getOrFetchCategories(forceRefresh);
+      } catch (err) {
+        applicationLogger.warn(
+          `Failed to ${forceRefresh ? 'refresh' : 'fetch'} categories: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+    }
+    return this.walletCacheService.getCategories();
+  }
+
+  private findAssignableCategory(
+    nameOrIdHint: string,
+    categories: WalletCategoryItem[] = this.walletCacheService.getCategories()
+  ): WalletCategoryItem | undefined {
     const cleanHint = nameOrIdHint.trim().toLowerCase();
 
     // 1. Direct ID match
