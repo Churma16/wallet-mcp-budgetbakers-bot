@@ -8,6 +8,7 @@ import {
   TransactionMessageStore,
   EnrichmentPoolService,
   isEligibleForEnrichmentPool,
+  loadCategoriesWithFallback,
 } from '../../wallet/index.js';
 import { MessagingGatewayService, IncomingUserMessageEvent } from '../../gateway/index.js';
 import { EmailListenerService } from '../../email/index.js';
@@ -157,10 +158,15 @@ export class PendingActionHandler {
         confirmationIntent.rawCustomInput ||
         confirmationIntent.customNote)
     ) {
-      const categories = this.walletCacheService.getCategories();
+      const wasFresh = this.walletCacheService.isCategoriesFresh?.() ?? false;
+      let categories = await loadCategoriesWithFallback(this.walletCacheService);
 
       if (confirmationIntent.customCategoryId) {
-        const directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
+        let directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
+        if (!directCat && wasFresh) {
+          categories = await loadCategoriesWithFallback(this.walletCacheService, true);
+          directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
+        }
         if (directCat) {
           for (const item of itemsToRecord) {
             item.matchedCategoryId = directCat.id;
@@ -193,74 +199,93 @@ export class PendingActionHandler {
         const normalize = (text: string) =>
           text.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+        const hasExplicitCategoryHint = Boolean(
+          confirmationIntent.customCategoryHint &&
+            /(?:^|\s)(?:c|cat|kategori|category):/i.test(confirmationIntent.rawCustomInput || '')
+        );
+
         const candidateHints: string[] = [];
 
-        // 1. Raw custom input stripped of leading # and punctuation: e.g. "#makan nafsu" -> "makan nafsu"
-        if (confirmationIntent.rawCustomInput) {
-          const cleanRaw = normalize(confirmationIntent.rawCustomInput.replace(/^#+/, ''));
-          if (cleanRaw) candidateHints.push(cleanRaw);
+        if (hasExplicitCategoryHint) {
+          candidateHints.push(normalize(confirmationIntent.customCategoryHint!));
+        } else {
+          // 1. Raw custom input stripped of leading # and punctuation: e.g. "#makan nafsu" -> "makan nafsu"
+          if (confirmationIntent.rawCustomInput) {
+            const cleanRaw = normalize(confirmationIntent.rawCustomInput.replace(/^#+/, ''));
+            if (cleanRaw) candidateHints.push(cleanRaw);
+          }
+
+          // 2. Combined tag + note: e.g. tag "makan" + note "nafsu" -> "makan nafsu"
+          if (confirmationIntent.customCategoryHint && confirmationIntent.customNote) {
+            const combined = normalize(
+              `${confirmationIntent.customCategoryHint} ${confirmationIntent.customNote}`
+            );
+            if (!candidateHints.includes(combined)) candidateHints.push(combined);
+          }
+
+          // 3. Normalized category hint alone: e.g. "makan-nafsu" -> "makan nafsu", or "makan"
+          if (confirmationIntent.customCategoryHint) {
+            const normalizedHint = normalize(confirmationIntent.customCategoryHint);
+            if (!candidateHints.includes(normalizedHint)) candidateHints.push(normalizedHint);
+          }
+
+          // 4. Custom note alone (e.g. "Ya 2: Makan Nafsu")
+          if (confirmationIntent.customNote) {
+            const normalizedNote = normalize(confirmationIntent.customNote);
+            if (!candidateHints.includes(normalizedNote)) candidateHints.push(normalizedNote);
+          }
         }
 
-        // 2. Combined tag + note: e.g. tag "makan" + note "nafsu" -> "makan nafsu"
-        if (confirmationIntent.customCategoryHint && confirmationIntent.customNote) {
-          const combined = normalize(
-            `${confirmationIntent.customCategoryHint} ${confirmationIntent.customNote}`
-          );
-          if (!candidateHints.includes(combined)) candidateHints.push(combined);
-        }
-
-        // 3. Normalized category hint alone: e.g. "makan-nafsu" -> "makan nafsu", or "makan"
-        if (confirmationIntent.customCategoryHint) {
-          const normalizedHint = normalize(confirmationIntent.customCategoryHint);
-          if (!candidateHints.includes(normalizedHint)) candidateHints.push(normalizedHint);
-        }
-
-        // 4. Custom note alone (e.g. "Ya 2: Makan Nafsu")
-        if (confirmationIntent.customNote) {
-          const normalizedNote = normalize(confirmationIntent.customNote);
-          if (!candidateHints.includes(normalizedNote)) candidateHints.push(normalizedNote);
-        }
-
-        // Priority A: EXACT match across all categories
-        let matchedCat: (typeof categories)[0] | undefined;
-        for (const hint of candidateHints) {
-          matchedCat = categories.find(c => normalize(c.name) === hint);
-          if (matchedCat) break;
-        }
-
-        // Priority B: If hint matches a full word boundary in category name
-        if (!matchedCat) {
+        const matchCategory = (categoryList: typeof categories) => {
+          // Priority A: EXACT match across all categories
+          let found: (typeof categoryList)[0] | undefined;
           for (const hint of candidateHints) {
-            const escaped = hint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const wordRegex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
+            found = categoryList.find(c => normalize(c.name) === hint);
+            if (found) break;
+          }
 
-            // Check if any current item category already satisfies the word boundary hint
+          // Priority B: If hint matches a full word boundary in category name
+          if (!found) {
+            for (const hint of candidateHints) {
+              const escaped = hint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const wordRegex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
+
+              // Check if any current item category already satisfies the word boundary hint
+              const alreadySatisfiedCat = itemsToRecord
+                .map(item => categoryList.find(c => c.id === item.matchedCategoryId))
+                .find(cat => cat && wordRegex.test(normalize(cat.name)));
+
+              if (alreadySatisfiedCat) {
+                found = alreadySatisfiedCat;
+                break;
+              }
+
+              found = categoryList.find(c => wordRegex.test(normalize(c.name)));
+              if (found) break;
+            }
+          }
+
+          // Priority C: Substring match only for explicit category hints (not generic notes)
+          if (!found && confirmationIntent.customCategoryHint) {
+            const hint = normalize(confirmationIntent.customCategoryHint);
             const alreadySatisfiedCat = itemsToRecord
-              .map(item => categories.find(c => c.id === item.matchedCategoryId))
-              .find(cat => cat && wordRegex.test(normalize(cat.name)));
+              .map(item => categoryList.find(c => c.id === item.matchedCategoryId))
+              .find(cat => cat && normalize(cat.name).includes(hint));
 
             if (alreadySatisfiedCat) {
-              matchedCat = alreadySatisfiedCat;
-              break;
+              found = alreadySatisfiedCat;
+            } else {
+              found = categoryList.find(c => normalize(c.name).includes(hint));
             }
-
-            matchedCat = categories.find(c => wordRegex.test(normalize(c.name)));
-            if (matchedCat) break;
           }
-        }
 
-        // Priority C: Substring match only for explicit category hints (not generic notes)
-        if (!matchedCat && confirmationIntent.customCategoryHint) {
-          const hint = normalize(confirmationIntent.customCategoryHint);
-          const alreadySatisfiedCat = itemsToRecord
-            .map(item => categories.find(c => c.id === item.matchedCategoryId))
-            .find(cat => cat && normalize(cat.name).includes(hint));
+          return found;
+        };
 
-          if (alreadySatisfiedCat) {
-            matchedCat = alreadySatisfiedCat;
-          } else {
-            matchedCat = categories.find(c => normalize(c.name).includes(hint));
-          }
+        let matchedCat = matchCategory(categories);
+        if (!matchedCat && confirmationIntent.customCategoryHint && wasFresh) {
+          categories = await loadCategoriesWithFallback(this.walletCacheService, true);
+          matchedCat = matchCategory(categories);
         }
 
         if (matchedCat) {
@@ -284,6 +309,16 @@ export class PendingActionHandler {
               effectiveCustomTags = undefined;
             }
           }
+        } else if (hasExplicitCategoryHint) {
+          for (const item of itemsToRecord) {
+            this.pendingTransactionManager.releaseProcessingTransaction(item.ticketId);
+          }
+          await this.messagingGateway.sendMessage(
+            event.channel,
+            event.chatIdentifier,
+            getDictionary().errors.recordEditCategoryNotFound(confirmationIntent.customCategoryHint!)
+          );
+          return true;
         }
       }
     }

@@ -12,6 +12,7 @@ import {
   resolveRecordDateEdit,
   TransactionMessageStore,
   FILTER_ERROR_REASONS,
+  loadCategoriesWithFallback,
 } from '../../wallet/index.js';
 import { resolveSemanticAccountHint, inferCategoryFromText, FinancialAiProvider } from '../../brain/index.js';
 import type { CategoryContextService } from '../../brain/category/categoryContext.js';
@@ -211,9 +212,10 @@ export class ModifyRecordHandler {
         .filter(Boolean)
         .join(' ');
 
+      const categories = await loadCategoriesWithFallback(this.walletCacheService);
       const autoCategory = await inferCategoryFromText(
         textToClassify,
-        this.walletCacheService.getCategories(),
+        categories,
         this.financialAiProvider,
         this.categoryContextService?.getConfiguration().categoryRules
       );
@@ -244,7 +246,13 @@ export class ModifyRecordHandler {
         resolvedCategoryName = mapping.categoryName;
       }
     } else if (editCommand.categoryName && !clearFields.includes('categoryId')) {
-      const match = this.findAssignableCategory(editCommand.categoryName);
+      const wasFresh = this.walletCacheService.isCategoriesFresh?.() ?? false;
+      let categories = await loadCategoriesWithFallback(this.walletCacheService);
+      let match = this.findAssignableCategory(editCommand.categoryName, categories);
+      if (!match && wasFresh) {
+        categories = await loadCategoriesWithFallback(this.walletCacheService, true);
+        match = this.findAssignableCategory(editCommand.categoryName, categories);
+      }
       if (!match) {
         await this.messagingGateway.sendMessage(
           event.channel,
@@ -466,8 +474,10 @@ export class ModifyRecordHandler {
     }
   }
 
-  private findAssignableCategory(nameOrIdHint: string): WalletCategoryItem | undefined {
-    const categories = this.walletCacheService.getCategories();
+  private findAssignableCategory(
+    nameOrIdHint: string,
+    categories: WalletCategoryItem[] = this.walletCacheService.getCategories()
+  ): WalletCategoryItem | undefined {
     const cleanHint = nameOrIdHint.trim().toLowerCase();
 
     // 1. Direct ID match

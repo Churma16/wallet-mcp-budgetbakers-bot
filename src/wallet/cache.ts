@@ -265,3 +265,25 @@ export class WalletCache {
 
 export const WalletCacheService = WalletCache;
 export type WalletCacheService = WalletCache;
+
+/**
+ * Fetches categories from WalletCacheService (respecting TTL or force-refreshing),
+ * falling back to cached categories on transient fetch failures.
+ */
+export async function loadCategoriesWithFallback(
+  cache: Pick<WalletCache, 'getCategories'> & Partial<Pick<WalletCache, 'getOrFetchCategories'>>,
+  forceRefresh: boolean = false
+): Promise<WalletCategoryItem[]> {
+  if (typeof cache.getOrFetchCategories === 'function') {
+    try {
+      return await cache.getOrFetchCategories(forceRefresh);
+    } catch (err) {
+      applicationLogger.warn(
+        `Failed to ${forceRefresh ? 'refresh' : 'fetch'} categories: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+  return cache.getCategories();
+}
