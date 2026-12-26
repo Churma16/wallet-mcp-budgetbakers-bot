@@ -435,6 +435,32 @@ describe('ModifyRecordHandler', () => {
     expect(sentMessage).toContain('tidak ditemukan atau tidak dapat digunakan');
   });
 
+  it('does not double-fetch when cache was already stale on initial load', async () => {
+    store.recordMessageMapping('bot-msg-no-double', {
+      recordId: 'rec-no-double',
+      accountId: 'acc-bca',
+    });
+
+    const getOrFetchCategories = vi.fn(async () => sampleCategories);
+    (mockCache as any).isCategoriesFresh = vi.fn(() => false);
+    (mockCache as any).getOrFetchCategories = getOrFetchCategories;
+
+    const event: IncomingUserMessageEvent = {
+      channel: 'telegram',
+      senderIdentifier: 'user-1',
+      chatIdentifier: 'chat-1',
+      messageType: 'text',
+      textPayload: 'c: KategoriGaib',
+      replyToMessageId: 'bot-msg-no-double',
+    };
+
+    const handled = await handler.handleModifyRecordReply(event, Date.now());
+    expect(handled).toBe(true);
+    expect(getOrFetchCategories).toHaveBeenCalledTimes(1);
+    expect(getOrFetchCategories).toHaveBeenCalledWith(false);
+    expect(mockClient.patchRecords).not.toHaveBeenCalled();
+  });
+
   it('handles MCP patch failure and informs user', async () => {
     store.recordMessageMapping('bot-msg-4', {
       recordId: 'rec-404',
