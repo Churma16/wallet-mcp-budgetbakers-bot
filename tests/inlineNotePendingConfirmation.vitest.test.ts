@@ -771,6 +771,7 @@ describe('Inline Note & Category Override on Pending Confirmation', () => {
       const mockCacheService = {
         getAccounts: vi.fn(() => [{ id: 'acc-mandiri', name: 'Mandiri Debit Card', currency: 'IDR' }]),
         getCategories: vi.fn(() => staleCats),
+        isCategoriesFresh: vi.fn(() => true),
         getOrFetchCategories,
         getLabels: vi.fn(() => []),
       } as unknown as WalletCacheService;
@@ -890,6 +891,7 @@ describe('Inline Note & Category Override on Pending Confirmation', () => {
       const mockCacheService = {
         getAccounts: vi.fn(() => [{ id: 'acc-mandiri', name: 'Mandiri Debit Card', currency: 'IDR' }]),
         getCategories: vi.fn(() => staleCats),
+        isCategoriesFresh: vi.fn(() => true),
         getOrFetchCategories,
         getLabels: vi.fn(() => []),
       } as unknown as WalletCacheService;
@@ -928,6 +930,75 @@ describe('Inline Note & Category Override on Pending Confirmation', () => {
       expect(mockWalletClient.createRecords).not.toHaveBeenCalled();
       expect(sentMessages[0]).toContain('tidak ditemukan atau tidak dapat digunakan');
       expect(pendingService.getPendingTransaction(added.ticketId)).toBeDefined();
+    });
+
+    it('end-to-end: force-refreshes categories when customCategoryId is missing from fresh stale cache', async () => {
+      const pendingService = new PendingTransactionService({} as any);
+      const dispatchedRecords: any[] = [];
+
+      const mockWalletClient = {
+        createRecords: vi.fn(async (records: any[]) => {
+          dispatchedRecords.push(...records);
+          return {
+            summary: { total: records.length, succeeded: records.length },
+            results: records.map((_, i) => ({ success: true, id: `rec-${i}` })),
+          };
+        }),
+      } as unknown as WalletMcpClientService;
+
+      const mockGateway = {
+        sendMessage: vi.fn(async () => ({ messageId: 'msg-1' })),
+      } as unknown as MessagingGatewayService;
+
+      const staleCats = [{ id: 'cat-unknown', name: 'Unknown expense' }];
+      const freshCats = [...staleCats, { id: 'cat-minum-nafsu', name: 'Minum Nafsu' }];
+      const getOrFetchCategories = vi.fn(async (force?: boolean) => (force ? freshCats : staleCats));
+
+      const mockCacheService = {
+        getAccounts: vi.fn(() => [{ id: 'acc-mandiri', name: 'Mandiri Debit Card', currency: 'IDR' }]),
+        getCategories: vi.fn(() => staleCats),
+        isCategoriesFresh: vi.fn(() => true),
+        getOrFetchCategories,
+        getLabels: vi.fn(() => []),
+      } as unknown as WalletCacheService;
+
+      const handler = new PendingActionHandler(
+        pendingService,
+        mockWalletClient,
+        mockGateway,
+        () => null,
+        mockCacheService
+      );
+
+      pendingService.addPendingTransaction({
+        sourceType: 'EMAIL',
+        bankDisplayName: 'Mandiri Debit Card',
+        accountNameHint: 'Mandiri Debit Card',
+        counterParty: 'IOTERA',
+        amount: -4000,
+        transactionType: 'EXPENSE',
+        matchedAccountId: 'acc-mandiri',
+        matchedCategoryId: 'cat-unknown',
+        matchedCategoryName: 'Unknown expense',
+        note: 'Pembayaran QRIS ke IOTERA',
+        recordDate: '2026-12-26T04:16:54Z',
+      });
+
+      const handled = await handler.handlePendingAction(
+        createMockEvent('Ya 1'),
+        {
+          actionType: 'CONFIRM',
+          targetScope: 1,
+          customCategoryId: 'cat-minum-nafsu',
+        },
+        Date.now()
+      );
+
+      expect(handled).toBe(true);
+      expect(getOrFetchCategories).toHaveBeenCalledWith(false);
+      expect(getOrFetchCategories).toHaveBeenCalledWith(true);
+      expect(dispatchedRecords).toHaveLength(1);
+      expect(dispatchedRecords[0].categoryId).toBe('cat-minum-nafsu');
     });
 
     it('end-to-end: resolves explicit cat: trigger without tags and does not add any labels', async () => {

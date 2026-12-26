@@ -158,11 +158,12 @@ export class PendingActionHandler {
         confirmationIntent.rawCustomInput ||
         confirmationIntent.customNote)
     ) {
+      const wasFresh = this.walletCacheService.isCategoriesFresh?.() ?? false;
       let categories = await loadCategoriesWithFallback(this.walletCacheService);
 
       if (confirmationIntent.customCategoryId) {
         let directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
-        if (!directCat && typeof this.walletCacheService.getOrFetchCategories === 'function') {
+        if (!directCat && wasFresh) {
           categories = await loadCategoriesWithFallback(this.walletCacheService, true);
           directCat = categories.find(c => c.id === confirmationIntent.customCategoryId);
         }
@@ -282,11 +283,7 @@ export class PendingActionHandler {
         };
 
         let matchedCat = matchCategory(categories);
-        if (
-          !matchedCat &&
-          confirmationIntent.customCategoryHint &&
-          typeof this.walletCacheService.getOrFetchCategories === 'function'
-        ) {
+        if (!matchedCat && confirmationIntent.customCategoryHint && wasFresh) {
           categories = await loadCategoriesWithFallback(this.walletCacheService, true);
           matchedCat = matchCategory(categories);
         }

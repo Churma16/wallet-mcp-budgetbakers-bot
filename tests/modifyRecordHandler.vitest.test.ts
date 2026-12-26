@@ -381,6 +381,7 @@ describe('ModifyRecordHandler', () => {
       { id: 'cat-minum-nafsu', name: 'Minum Nafsu', group: { id: 'food', name: 'Food' }, isAssignable: true },
     ];
 
+    (mockCache as any).isCategoriesFresh = vi.fn(() => true);
     (mockCache as any).getOrFetchCategories = vi.fn(async (forceRefresh?: boolean) =>
       forceRefresh ? refreshedCategories : sampleCategories
     );
@@ -412,6 +413,7 @@ describe('ModifyRecordHandler', () => {
       accountId: 'acc-bca',
     });
 
+    (mockCache as any).isCategoriesFresh = vi.fn(() => true);
     (mockCache as any).getOrFetchCategories = vi.fn(async (forceRefresh?: boolean) => {
       if (forceRefresh) throw new Error('MCP temporarily unavailable');
       return sampleCategories;
