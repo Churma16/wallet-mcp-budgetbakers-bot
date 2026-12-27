@@ -12,10 +12,7 @@ import path from 'node:path';
  * caller to apply its own error-handling policy.
  */
 export function writeJsonFileAtomically(targetPath: string, payload: unknown): void {
-  const targetDirectory = path.dirname(targetPath);
-  if (!fs.existsSync(targetDirectory)) {
-    fs.mkdirSync(targetDirectory, { recursive: true });
-  }
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
 
   const serializedPayload = JSON.stringify(payload, null, 2);
   const temporaryFilePath = `${targetPath}.tmp.${Date.now()}.${randomUUID()}`;
