@@ -13,6 +13,7 @@ export const WALLET_MCP_TOOL_NAMES = {
   CREATE_RECORDS: 'create_records',
   PATCH_RECORDS: 'patch_records',
   GET_RECORDS_AGGREGATION: 'get_records_aggregation',
+  GET_REFERENCES: 'get_references',
   DELETE_DOCUMENTS: 'delete_documents',
 } as const;
 
@@ -30,6 +31,7 @@ export const WALLET_MCP_ALLOWED_TOOL_NAMES = [
   'create_records',
   'patch_records',
   'get_records_aggregation',
+  'get_references',
   'delete_documents',
 ] as const;
 
@@ -70,6 +72,7 @@ export const MAX_DISCOVERED_WALLET_MCP_TOOLS = 128;
 export const MAX_DISCOVERED_WALLET_MCP_INPUT_FIELDS = 64;
 export const MAX_WALLET_MCP_AGENT_HINTS = 20;
 
+export const MAX_WALLET_MCP_REFERENCE_IDS_PER_REQUEST = 20;
 export const WALLET_MCP_REQUEST_TIMEOUT_MILLISECONDS = 15_000;
 export const WALLET_MCP_LIST_MAX_PAGES = 8;
 

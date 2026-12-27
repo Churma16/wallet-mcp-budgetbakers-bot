@@ -6,6 +6,7 @@ import {
   WALLET_MCP_ALLOWED_TOOL_NAMES,
   WALLET_MCP_TOOL_NAMES,
   MAX_DISCOVERED_WALLET_MCP_TOOLS,
+  MAX_WALLET_MCP_REFERENCE_IDS_PER_REQUEST,
   DEFAULT_SEARCH_SCAN_CACHE_TTL_MS,
   DEFAULT_MAX_SEARCH_SCAN_CACHE_ENTRIES,
 } from '../constants.js';
@@ -87,6 +88,12 @@ import {
   callDeleteDocuments,
   type DeleteDocumentsToolArgs,
   type RawDeleteDocumentsResponse,
+  callGetReferences,
+  evaluateEntityReferences,
+  type GetReferencesToolArgs,
+  type GetReferencesEntityType,
+  type RawGetReferencesResponse,
+  type EntityReferenceCheckResult,
 } from './toolWrappers.js';
 
 export interface WalletMcpClientOptions {
@@ -289,10 +296,70 @@ export class WalletMcpClient {
     return callGetRecordsAggregation(this, args);
   }
 
-public callDeleteDocuments(
+  public callDeleteDocuments(
     args: DeleteDocumentsToolArgs
   ): Promise<RawDeleteDocumentsResponse> {
     return callDeleteDocuments(this, args);
+  }
+
+  public callGetReferences(
+    args: GetReferencesToolArgs
+  ): Promise<RawGetReferencesResponse> {
+    return callGetReferences(this, args);
+  }
+
+  /**
+   * Pre-flight referential integrity check before deleting entities.
+   * Resolves references for a batch of IDs (capped at the upstream
+   * per-request limit, matching delete_documents) and reports which
+   * entities still have active references, so callers can surface an
+   * actionable message instead of hitting a server-side delete rejection.
+   */
+  public async checkEntityReferences(
+    type: GetReferencesEntityType,
+    ids: string | readonly string[]
+  ): Promise<EntityReferenceCheckResult> {
+    const supportedTypes: readonly GetReferencesEntityType[] = [
+      'records',
+      'categories',
+      'accounts',
+      'labels',
+    ];
+    if (!supportedTypes.includes(type)) {
+      throw new WalletMcpRequestError(
+        `[error] Referential validation error: Unsupported entity type for get_references; expected one of ${supportedTypes.join(', ')}`,
+        'DEFINITIVE_FAILURE',
+        'REQUEST_INVALID'
+      );
+    }
+
+    const sanitizedIds = Array.from(
+      new Set(
+        (Array.isArray(ids) ? ids : [ids])
+          .map(id => (typeof id === 'string' ? id.trim() : ''))
+          .filter(id => id.length > 0)
+      )
+    );
+    if (sanitizedIds.length === 0) {
+      throw new WalletMcpRequestError(
+        '[error] Referential validation error: No valid entity IDs provided for get_references',
+        'DEFINITIVE_FAILURE',
+        'REQUEST_INVALID'
+      );
+    }
+    if (sanitizedIds.length > MAX_WALLET_MCP_REFERENCE_IDS_PER_REQUEST) {
+      throw new WalletMcpRequestError(
+        `[error] Referential validation error: Maximum ${MAX_WALLET_MCP_REFERENCE_IDS_PER_REQUEST} entity IDs allowed per get_references request, received ${sanitizedIds.length}`,
+        'DEFINITIVE_FAILURE',
+        'REQUEST_INVALID'
+      );
+    }
+
+    const response = await callGetReferences(this, {
+      type,
+      ids: sanitizedIds,
+    });
+    return evaluateEntityReferences(type, sanitizedIds, response);
   }
 
   public fetchAccounts(): Promise<WalletAccountItem[]> {
