@@ -23,10 +23,21 @@ function createClientWithMockedTool(mockImplementation: (toolName: string, args?
   return { client, spyCallMcpTool };
 }
 
-const cleanEntry = {
-  records: { field: 'categoryId', ids: [], total: 0, limit: 50, hasMore: false },
-  budgets: { field: 'categoryIds', ids: [], total: 0, limit: 50, hasMore: false },
-};
+const emptyKind = { ids: [] as string[], total: 0, limit: 50, hasMore: false };
+
+/** Full reference kind set upstream returns, with per-kind overrides. */
+function referenceEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    records: { field: 'categoryId', ...emptyKind },
+    standingOrders: { field: 'categoryId', ...emptyKind },
+    budgets: { field: 'categoryIds', ...emptyKind },
+    recordRules: { field: 'categoryId', ...emptyKind },
+    other: { field: 'categoryId', ...emptyKind },
+    ...overrides,
+  };
+}
+
+const cleanEntry = referenceEntry();
 
 describe('get_references tool registration', () => {
   it('registers get_references in tool names and allowed tool names', () => {
@@ -71,11 +82,10 @@ describe('evaluateEntityReferences', () => {
 
   it('maps active references to blockers with actionable feedback', () => {
     const result = evaluateEntityReferences('categories', ['cat-1', 'cat-2'], {
-      'cat-1': {
+      'cat-1': referenceEntry({
         records: { field: 'categoryId', ids: ['rec-1'], total: 3, limit: 50, hasMore: false },
         budgets: { field: 'categoryIds', ids: ['bgt-1'], total: 1, limit: 50, hasMore: false },
-        standingOrders: { field: 'categoryId', ids: [], total: 0, limit: 50, hasMore: false },
-      },
+      }),
       'cat-2': cleanEntry,
     });
 
@@ -93,7 +103,9 @@ describe('evaluateEntityReferences', () => {
 
   it('falls back to returned ids when total is absent', () => {
     const result = evaluateEntityReferences('labels', ['lbl-1'], {
-      'lbl-1': { records: { field: 'labelIds', ids: ['rec-1', 'rec-2'] } },
+      'lbl-1': referenceEntry({
+        records: { field: 'labelIds', ids: ['rec-1', 'rec-2'] },
+      }),
     });
 
     expect(result.blockers[0].totalReferences).toBe(2);
@@ -128,6 +140,12 @@ describe('evaluateEntityReferences', () => {
     ['array entry', { 'cat-1': [] }],
     ['unknown-fields-only entry', { 'cat-1': { somethingElse: { total: 0 } } }],
     ['malformed reference kind', { 'cat-1': { records: 'none' } }],
+    ['partial kind set', { 'cat-1': { records: { total: 0 } } }],
+    ['kind without a count', { 'cat-1': referenceEntry({ records: {} }) }],
+    ['string total', { 'cat-1': referenceEntry({ records: { total: '3' } }) }],
+    ['negative total', { 'cat-1': referenceEntry({ records: { total: -2 } }) }],
+    ['fractional total', { 'cat-1': referenceEntry({ records: { total: 1.5 } }) }],
+    ['non-string error', { 'cat-1': referenceEntry({ error: { code: 'x' } }) }],
     ['non-object response', 'unexpected'],
     ['array response', [{ records: { total: 0 } }]],
     ['null response', null],
@@ -140,9 +158,23 @@ describe('evaluateEntityReferences', () => {
     expect(result.unresolved[0].id).toBe('cat-1');
   });
 
+  it('counts unknown future reference kinds as blockers', () => {
+    const result = evaluateEntityReferences('categories', ['cat-1'], {
+      'cat-1': referenceEntry({ goals: { ids: ['goal-1'], total: 5 } }),
+    });
+
+    expect(result.canDelete).toBe(false);
+    expect(result.blockers[0]).toMatchObject({
+      totalReferences: 5,
+      referencesByKind: { goals: 5 },
+    });
+  });
+
   it('reports blockers and unresolved ids together in the message', () => {
     const result = evaluateEntityReferences('labels', ['lbl-1', 'lbl-2'], {
-      'lbl-1': { records: { field: 'labelIds', ids: ['rec-1'], total: 1 } },
+      'lbl-1': referenceEntry({
+        records: { field: 'labelIds', ids: ['rec-1'], total: 1 },
+      }),
       'lbl-2': { error: 'not found' },
     });
 
@@ -178,10 +210,10 @@ describe('WalletMcpClientService.checkEntityReferences', () => {
 
   it('accepts a single id and surfaces active dependency feedback', async () => {
     const { client } = createClientWithMockedTool(async () => ({
-      'acc-1': {
+      'acc-1': referenceEntry({
         records: { field: 'accountId', ids: ['rec-1'], total: 12, limit: 50, hasMore: false },
         other: { field: 'accountId', ids: ['goal-1'], total: 1, limit: 50, hasMore: false },
-      },
+      }),
     }));
 
     const result = await client.checkEntityReferences('accounts', 'acc-1');

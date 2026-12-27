@@ -497,32 +497,46 @@ const REFERENCE_ENTITY_LABELS: Readonly<Record<GetReferencesEntityType, string>>
   labels: 'label',
 };
 
-function countReferences(result: unknown): number {
-  if (!result || typeof result !== 'object') {
-    return 0;
+/**
+ * Parses one reference kind's count, or null when the payload carries no
+ * usable count (missing/invalid total and no ids array). A present but
+ * invalid total is malformed even if ids look usable.
+ */
+function parseReferenceCount(result: unknown): number | null {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return null;
   }
   const { total, ids } = result as RawReferenceResult;
-  if (typeof total === 'number' && Number.isFinite(total) && total > 0) {
-    return total;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.some(id => typeof id !== 'string'))) {
+    return null;
   }
-  return Array.isArray(ids) ? ids.length : 0;
+  if (total !== undefined) {
+    if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) {
+      return null;
+    }
+    return Math.max(total, ids?.length ?? 0);
+  }
+  return ids ? ids.length : null;
 }
 
-const RECOGNIZED_REFERENCE_KINDS: readonly string[] = [
-  'records',
-  'standingOrders',
-  'budgets',
-  'recordRules',
-  'other',
-];
+/** Reference kinds the upstream contract returns per entity type. */
+const EXPECTED_REFERENCE_KINDS: Readonly<
+  Record<GetReferencesEntityType, readonly string[]>
+> = {
+  records: ['standingOrders'],
+  categories: ['records', 'standingOrders', 'budgets', 'recordRules'],
+  accounts: ['records', 'standingOrders', 'budgets', 'recordRules', 'other'],
+  labels: ['records', 'standingOrders', 'budgets', 'recordRules', 'other'],
+};
 
 /**
  * Evaluates a get_references response into a delete pre-flight verdict.
  * Entities with active references become blockers with an actionable
  * message; per-ID errors, IDs missing from the response, and malformed
  * entries are unresolved, so canDelete stays false until every requested
- * ID is verified clean. The guard fails closed: an entry with no
- * recognized reference kind is not treated as reference-free.
+ * ID is verified clean. The guard fails closed: an entry missing any
+ * reference kind expected for its type, or carrying a kind without a
+ * usable count, is not treated as reference-free.
  */
 export function evaluateEntityReferences(
   type: GetReferencesEntityType,
@@ -537,7 +551,7 @@ export function evaluateEntityReferences(
 
   const blockers: EntityReferenceBlocker[] = [];
   const unresolved: EntityReferenceUnresolved[] = [];
-  const references: Record<string, RawEntityReferences> = {};
+  const references: Record<string, RawEntityReferences> = Object.create(null);
 
   for (const id of ids) {
     const entry = referencesById[id];
@@ -551,24 +565,36 @@ export function evaluateEntityReferences(
     }
     references[id] = entry;
 
-    if (typeof entry.error === 'string' && entry.error.length > 0) {
+    if (entry.error !== undefined) {
+      const hasUsableError = typeof entry.error === 'string' && entry.error.length > 0;
       unresolved.push({
         id,
-        error: entry.error,
+        error: hasUsableError ? (entry.error as string) : 'malformed response',
         message:
-          entry.message ??
-          `Could not verify references for ${REFERENCE_ENTITY_LABELS[type]} ${id} (${entry.error}). Check the ID and entity type, then retry.`,
-        ...(entry.actualType ? { actualType: entry.actualType } : {}),
+          hasUsableError && typeof entry.message === 'string'
+            ? entry.message
+            : `Could not verify references for ${REFERENCE_ENTITY_LABELS[type]} ${id}${hasUsableError ? ` (${entry.error as string})` : ''}. Check the ID and entity type, then retry.`,
+        ...(typeof entry.actualType === 'string'
+          ? { actualType: entry.actualType }
+          : {}),
       });
       continue;
     }
 
-    const presentKinds = RECOGNIZED_REFERENCE_KINDS.filter(kind => kind in entry);
-    const hasMalformedKind = presentKinds.some(kind => {
-      const result = entry[kind];
-      return !result || typeof result !== 'object' || Array.isArray(result);
-    });
-    if (presentKinds.length === 0 || hasMalformedKind) {
+    const expectedKinds = EXPECTED_REFERENCE_KINDS[type];
+    const referencesByKind: Record<string, number> = {};
+    let isMalformed = false;
+    for (const kind of expectedKinds) {
+      const count = parseReferenceCount(entry[kind]);
+      if (count === null) {
+        isMalformed = true;
+        break;
+      }
+      if (count > 0) {
+        referencesByKind[kind] = count;
+      }
+    }
+    if (isMalformed) {
       unresolved.push({
         id,
         error: 'malformed response',
@@ -576,11 +602,14 @@ export function evaluateEntityReferences(
       });
       continue;
     }
-
-    const referencesByKind: Record<string, number> = {};
-    for (const kind of presentKinds) {
-      const count = countReferences(entry[kind]);
-      if (count > 0) {
+    // Count any additional kind upstream may add, so new reference
+    // sources block deletion instead of being silently ignored.
+    for (const [kind, result] of Object.entries(entry)) {
+      if (expectedKinds.includes(kind) || kind === 'message' || kind === 'actualType') {
+        continue;
+      }
+      const count = parseReferenceCount(result);
+      if (count !== null && count > 0) {
         referencesByKind[kind] = count;
       }
     }
