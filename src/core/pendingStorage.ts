@@ -21,6 +21,13 @@ export interface LoadedPendingState {
   dispatchStateMap: Map<number, PendingTransactionDispatchState>;
   recentlyResolvedTicketIds: Map<number, number>;
   nextTicketSequentialId: number;
+  /**
+   * True when loading threw midway and this state holds only what was
+   * revived before the failure. The caller adopts the partial state but
+   * skips purge, the restored-count log, and `nextTicketSequentialId`,
+   * matching the original incremental load.
+   */
+  partialRecovery: boolean;
 }
 
 function parseSafeDate(value: unknown, fallback: Date): Date {
@@ -58,6 +65,12 @@ export function loadPendingSnapshotFromDisk(
     return undefined;
   }
 
+  const pendingTransactionMap = new Map<number, PendingTransactionItem>();
+  const pendingAccountSelectionDraftMap = new Map<number, PendingAccountSelectionDraft>();
+  const pendingCategorySelectionDraftMap = new Map<number, PendingCategorySelectionDraft>();
+  const dispatchStateMap = new Map<number, PendingTransactionDispatchState>();
+  const recentlyResolvedTicketIds = new Map<number, number>();
+
   try {
     const rawContent = fs.readFileSync(storageFilePath, 'utf-8');
     if (!rawContent || rawContent.trim().length === 0) {
@@ -65,11 +78,6 @@ export function loadPendingSnapshotFromDisk(
     }
 
     const data = JSON.parse(rawContent) as Partial<PendingTransactionStorageSnapshot>;
-    const pendingTransactionMap = new Map<number, PendingTransactionItem>();
-    const pendingAccountSelectionDraftMap = new Map<number, PendingAccountSelectionDraft>();
-    const pendingCategorySelectionDraftMap = new Map<number, PendingCategorySelectionDraft>();
-    const dispatchStateMap = new Map<number, PendingTransactionDispatchState>();
-    const recentlyResolvedTicketIds = new Map<number, number>();
 
     if (Array.isArray(data.pendingTransactions)) {
       for (const rawItem of data.pendingTransactions) {
@@ -172,6 +180,7 @@ export function loadPendingSnapshotFromDisk(
       dispatchStateMap,
       recentlyResolvedTicketIds,
       nextTicketSequentialId,
+      partialRecovery: false,
     };
   } catch (error) {
     applicationLogger.error(
@@ -182,7 +191,17 @@ export function loadPendingSnapshotFromDisk(
         fs.copyFileSync(storageFilePath, `${storageFilePath}.corrupted.${Date.now()}`);
       }
     } catch {}
-    return undefined;
+    // Preserve whatever was revived before the failure, as the original
+    // incremental load into the service's own maps did.
+    return {
+      pendingTransactionMap,
+      pendingAccountSelectionDraftMap,
+      pendingCategorySelectionDraftMap,
+      dispatchStateMap,
+      recentlyResolvedTicketIds,
+      nextTicketSequentialId: 1,
+      partialRecovery: true,
+    };
   }
 }
 

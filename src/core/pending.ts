@@ -820,6 +820,9 @@ export class PendingTransactionService {
     for (const [ticketId, timestamp] of loadedState.recentlyResolvedTicketIds) {
       this.recentlyResolvedTicketIds.set(ticketId, timestamp);
     }
+    if (loadedState.partialRecovery) {
+      return;
+    }
     this.nextTicketSequentialId = loadedState.nextTicketSequentialId;
 
     this.purgeExpiredTransactions();

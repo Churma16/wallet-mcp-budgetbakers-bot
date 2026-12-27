@@ -380,6 +380,43 @@ describe('Pending Transaction Queue Persistence & Category Safeguards', () => {
       expect(backupFile).toBeDefined();
     });
 
+    it('keeps recoverable transactions when a later snapshot field is malformed', () => {
+      const now = new Date();
+      const snapshot = {
+        version: 1,
+        nextTicketSequentialId: 4,
+        pendingTransactions: [
+          {
+            ticketId: 3,
+            sourceType: 'EMAIL',
+            bankDisplayName: 'BCA',
+            accountNameHint: 'BCA',
+            counterParty: 'Merchant',
+            amount: -10000,
+            transactionType: 'EXPENSE',
+            matchedAccountId: 'acc-1',
+            note: 'Recoverable',
+            recordDate: now.toISOString(),
+            createdAt: now.toISOString(),
+            expiresAt: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
+          },
+        ],
+        pendingAccountSelectionDrafts: [],
+        pendingCategorySelectionDrafts: [],
+        // Non-iterable entry: destructuring throws after the transaction
+        // above has already been revived.
+        dispatchStates: [123],
+        recentlyResolvedTicketIds: [],
+      };
+      fs.writeFileSync(storageFile, JSON.stringify(snapshot, null, 2), 'utf-8');
+
+      const service = new PendingTransactionService(storageFile);
+
+      expect(service.getPendingTransaction(3)?.note).toBe('Recoverable');
+      const backupFile = fs.readdirSync(tempDir).find(f => f.includes('.corrupted.'));
+      expect(backupFile).toBeDefined();
+    });
+
     it('cleans up temporary files if renameSync fails during saveToStorage', () => {
       const service = new PendingTransactionService(storageFile);
       const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {

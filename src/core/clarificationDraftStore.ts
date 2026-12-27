@@ -26,10 +26,6 @@ export class ClarificationDraftStore {
     return this.pendingCategorySelectionDraftMap.size;
   }
 
-  public get totalDraftCount(): number {
-    return this.accountDraftCount + this.categoryDraftCount;
-  }
-
   public addAccountSelectionDraft(draft: PendingAccountSelectionDraft): void {
     this.pendingAccountSelectionDraftMap.set(draft.ticketId, draft);
   }
