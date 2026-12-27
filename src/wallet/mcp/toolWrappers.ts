@@ -404,6 +404,203 @@ export interface DeleteDocumentsToolArgs {
 }
 
 export type RawDeleteDocumentsResponse = unknown;
+
+// ---------------------------------------------------------------------------
+// 12. get_references types
+// ---------------------------------------------------------------------------
+
+/** Entity types supported by the upstream get_references tool. */
+export type GetReferencesEntityType =
+  | 'records'
+  | 'categories'
+  | 'accounts'
+  | 'labels';
+
+export interface GetReferencesToolArgs {
+  readonly type: GetReferencesEntityType;
+  readonly ids: readonly string[];
+}
+
+/** One referencing entity kind, e.g. records referencing a category. */
+export interface RawReferenceResult {
+  readonly field?: string;
+  readonly ids?: readonly string[];
+  readonly total?: number;
+  readonly limit?: number;
+  readonly hasMore?: boolean;
+}
+
+/**
+ * References pointing at one requested entity, or a per-ID error entry
+ * ('not found' / 'type_mismatch') when the ID could not be resolved.
+ * Which reference kinds are present depends on the requested type:
+ * categories return records/standingOrders/budgets/recordRules, records
+ * return standingOrders, accounts and labels additionally return other.
+ */
+export interface RawEntityReferences {
+  readonly records?: RawReferenceResult;
+  readonly standingOrders?: RawReferenceResult;
+  readonly budgets?: RawReferenceResult;
+  readonly recordRules?: RawReferenceResult;
+  readonly other?: RawReferenceResult;
+  readonly error?: string;
+  readonly message?: string;
+  readonly actualType?: string;
+  readonly [key: string]: unknown;
+}
+
+/** Map keyed by requested entity ID. */
+export type RawGetReferencesResponse = Readonly<
+  Record<string, RawEntityReferences>
+>;
+
+/** An entity that cannot be deleted yet because references remain. */
+export interface EntityReferenceBlocker {
+  readonly id: string;
+  readonly totalReferences: number;
+  readonly referencesByKind: Readonly<Record<string, number>>;
+  readonly message: string;
+}
+
+/** An entity whose references could not be verified. */
+export interface EntityReferenceUnresolved {
+  readonly id: string;
+  readonly error: string;
+  readonly message: string;
+  readonly actualType?: string;
+}
+
+/** Pre-flight verdict for deleting entities of one type. */
+export interface EntityReferenceCheckResult {
+  readonly type: GetReferencesEntityType;
+  readonly ids: readonly string[];
+  readonly references: RawGetReferencesResponse;
+  readonly blockers: readonly EntityReferenceBlocker[];
+  readonly unresolved: readonly EntityReferenceUnresolved[];
+  readonly hasActiveReferences: boolean;
+  readonly canDelete: boolean;
+  readonly message?: string;
+}
+
+const REFERENCE_KIND_LABELS: Readonly<Record<string, string>> = {
+  records: 'record(s)',
+  standingOrders: 'standing order(s)',
+  budgets: 'budget(s)',
+  recordRules: 'record rule(s)',
+  other: 'other reference(s)',
+};
+
+const REFERENCE_ENTITY_LABELS: Readonly<Record<GetReferencesEntityType, string>> = {
+  records: 'record',
+  categories: 'category',
+  accounts: 'account',
+  labels: 'label',
+};
+
+function countReferences(result: unknown): number {
+  if (!result || typeof result !== 'object') {
+    return 0;
+  }
+  const { total, ids } = result as RawReferenceResult;
+  if (typeof total === 'number' && Number.isFinite(total) && total > 0) {
+    return total;
+  }
+  return Array.isArray(ids) ? ids.length : 0;
+}
+
+/**
+ * Evaluates a get_references response into a delete pre-flight verdict.
+ * Entities with active references become blockers with an actionable
+ * message; per-ID errors and IDs missing from the response are unresolved,
+ * so canDelete stays false until every requested ID is verified clean.
+ */
+export function evaluateEntityReferences(
+  type: GetReferencesEntityType,
+  ids: readonly string[],
+  response: unknown
+): EntityReferenceCheckResult {
+  const envelope =
+    response && typeof response === 'object'
+      ? (response as Record<string, unknown>)
+      : {};
+  const nested = envelope.references;
+  const referencesById = (
+    nested && typeof nested === 'object' && !Array.isArray(nested)
+      ? nested
+      : envelope
+  ) as Record<string, RawEntityReferences>;
+
+  const blockers: EntityReferenceBlocker[] = [];
+  const unresolved: EntityReferenceUnresolved[] = [];
+  const references: Record<string, RawEntityReferences> = {};
+
+  for (const id of ids) {
+    const entry = referencesById[id];
+    if (!entry || typeof entry !== 'object') {
+      unresolved.push({
+        id,
+        error: 'not found',
+        message: `No reference result was returned for ${REFERENCE_ENTITY_LABELS[type]} ${id}. Check the ID and entity type, then retry.`,
+      });
+      continue;
+    }
+    references[id] = entry;
+
+    if (typeof entry.error === 'string' && entry.error.length > 0) {
+      unresolved.push({
+        id,
+        error: entry.error,
+        message:
+          entry.message ??
+          `Could not verify references for ${REFERENCE_ENTITY_LABELS[type]} ${id} (${entry.error}). Check the ID and entity type, then retry.`,
+        ...(entry.actualType ? { actualType: entry.actualType } : {}),
+      });
+      continue;
+    }
+
+    const referencesByKind: Record<string, number> = {};
+    for (const [kind, result] of Object.entries(entry)) {
+      const count = countReferences(result);
+      if (count > 0) {
+        referencesByKind[kind] = count;
+      }
+    }
+    const totalReferences = Object.values(referencesByKind).reduce(
+      (sum, count) => sum + count,
+      0
+    );
+    if (totalReferences > 0) {
+      const detail = Object.entries(referencesByKind)
+        .map(([kind, count]) => `${count} ${REFERENCE_KIND_LABELS[kind] ?? `${kind} reference(s)`}`)
+        .join(', ');
+      blockers.push({
+        id,
+        totalReferences,
+        referencesByKind,
+        message: `${REFERENCE_ENTITY_LABELS[type]} ${id} has active references: ${detail}. Remove or reassign those references first, then retry.`,
+      });
+    }
+  }
+
+  const message =
+    blockers.length > 0
+      ? `Cannot delete ${type} yet: ${blockers.map(blocker => blocker.message).join(' ')}`
+      : unresolved.length > 0
+        ? `Cannot verify references before deleting ${type}: ${unresolved.map(item => item.message).join(' ')}`
+        : undefined;
+
+  return {
+    type,
+    ids,
+    references,
+    blockers,
+    unresolved,
+    hasActiveReferences: blockers.length > 0,
+    canDelete: blockers.length === 0 && unresolved.length === 0,
+    ...(message ? { message } : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Internal Helper & Array Extractor
 // ---------------------------------------------------------------------------
@@ -577,6 +774,24 @@ export async function callDeleteDocuments(
     WALLET_MCP_TOOL_NAMES.DELETE_DOCUMENTS,
     serializeToolArguments({
       documentType,
+      ids: args.ids,
+    })
+  );
+}
+
+/**
+ * Dispatches get_references to the Wallet MCP server with strictly typed
+ * entity type and batch ID payload, as a pre-flight check before deleting
+ * records, categories, accounts, or labels.
+ */
+export async function callGetReferences(
+  client: WalletToolCaller,
+  args: GetReferencesToolArgs
+): Promise<RawGetReferencesResponse> {
+  return client.callMcpTool<RawGetReferencesResponse>(
+    WALLET_MCP_TOOL_NAMES.GET_REFERENCES,
+    serializeToolArguments({
+      type: args.type,
       ids: args.ids,
     })
   );
