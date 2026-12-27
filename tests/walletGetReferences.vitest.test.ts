@@ -122,6 +122,35 @@ describe('evaluateEntityReferences', () => {
     expect(result.unresolved[2]).toMatchObject({ id: 'acc-absent', error: 'not found' });
     expect(result.message).toContain('Cannot verify references');
   });
+
+  it.each([
+    ['empty object entry', { 'cat-1': {} }],
+    ['array entry', { 'cat-1': [] }],
+    ['unknown-fields-only entry', { 'cat-1': { somethingElse: { total: 0 } } }],
+    ['malformed reference kind', { 'cat-1': { records: 'none' } }],
+    ['non-object response', 'unexpected'],
+    ['array response', [{ records: { total: 0 } }]],
+    ['null response', null],
+  ])('fails closed on %s', (_label, response) => {
+    const result = evaluateEntityReferences('categories', ['cat-1'], response);
+
+    expect(result.canDelete).toBe(false);
+    expect(result.hasActiveReferences).toBe(false);
+    expect(result.unresolved).toHaveLength(1);
+    expect(result.unresolved[0].id).toBe('cat-1');
+  });
+
+  it('reports blockers and unresolved ids together in the message', () => {
+    const result = evaluateEntityReferences('labels', ['lbl-1', 'lbl-2'], {
+      'lbl-1': { records: { field: 'labelIds', ids: ['rec-1'], total: 1 } },
+      'lbl-2': { error: 'not found' },
+    });
+
+    expect(result.canDelete).toBe(false);
+    expect(result.message).toContain('Cannot delete labels yet');
+    expect(result.message).toContain('Cannot verify references');
+    expect(result.message).toContain('lbl-2');
+  });
 });
 
 describe('WalletMcpClientService.checkEntityReferences', () => {
@@ -161,31 +190,24 @@ describe('WalletMcpClientService.checkEntityReferences', () => {
     expect(result.message).toContain('12 record(s), 1 other reference(s)');
   });
 
-  it('chunks batches larger than the upstream per-request limit', async () => {
-    const ids = Array.from({ length: 25 }, (_, index) => `rec-${index + 1}`);
-    const { client, spyCallMcpTool } = createClientWithMockedTool(
-      async (_toolName, args) =>
-        Object.fromEntries(
-          (args?.ids as string[]).map(id => [
-            id,
-            { standingOrders: { field: 'items.recordIds', ids: [], total: 0 } },
-          ])
-        )
+  it('rejects batches larger than the upstream per-request limit without dispatching', async () => {
+    const ids = Array.from({ length: 21 }, (_, index) => `rec-${index + 1}`);
+    const { client, spyCallMcpTool } = createClientWithMockedTool(async () => ({}));
+
+    await expect(client.checkEntityReferences('records', ids)).rejects.toThrow(
+      'Maximum 20 entity IDs'
     );
+    expect(spyCallMcpTool).not.toHaveBeenCalled();
+  });
 
-    const result = await client.checkEntityReferences('records', ids);
+  it('propagates upstream dispatch failures instead of fabricating a verdict', async () => {
+    const { client } = createClientWithMockedTool(async () => {
+      throw new Error('upstream unavailable');
+    });
 
-    expect(spyCallMcpTool).toHaveBeenCalledTimes(2);
-    expect(spyCallMcpTool).toHaveBeenNthCalledWith(1, 'get_references', {
-      type: 'records',
-      ids: ids.slice(0, 20),
-    });
-    expect(spyCallMcpTool).toHaveBeenNthCalledWith(2, 'get_references', {
-      type: 'records',
-      ids: ids.slice(20),
-    });
-    expect(result.canDelete).toBe(true);
-    expect(Object.keys(result.references)).toHaveLength(25);
+    await expect(client.checkEntityReferences('accounts', ['acc-1'])).rejects.toThrow(
+      'upstream unavailable'
+    );
   });
 
   it('rejects empty ids and unsupported types without dispatching', async () => {

@@ -508,26 +508,31 @@ function countReferences(result: unknown): number {
   return Array.isArray(ids) ? ids.length : 0;
 }
 
+const RECOGNIZED_REFERENCE_KINDS: readonly string[] = [
+  'records',
+  'standingOrders',
+  'budgets',
+  'recordRules',
+  'other',
+];
+
 /**
  * Evaluates a get_references response into a delete pre-flight verdict.
  * Entities with active references become blockers with an actionable
- * message; per-ID errors and IDs missing from the response are unresolved,
- * so canDelete stays false until every requested ID is verified clean.
+ * message; per-ID errors, IDs missing from the response, and malformed
+ * entries are unresolved, so canDelete stays false until every requested
+ * ID is verified clean. The guard fails closed: an entry with no
+ * recognized reference kind is not treated as reference-free.
  */
 export function evaluateEntityReferences(
   type: GetReferencesEntityType,
   ids: readonly string[],
   response: unknown
 ): EntityReferenceCheckResult {
-  const envelope =
-    response && typeof response === 'object'
-      ? (response as Record<string, unknown>)
-      : {};
-  const nested = envelope.references;
   const referencesById = (
-    nested && typeof nested === 'object' && !Array.isArray(nested)
-      ? nested
-      : envelope
+    response && typeof response === 'object' && !Array.isArray(response)
+      ? response
+      : {}
   ) as Record<string, RawEntityReferences>;
 
   const blockers: EntityReferenceBlocker[] = [];
@@ -536,7 +541,7 @@ export function evaluateEntityReferences(
 
   for (const id of ids) {
     const entry = referencesById[id];
-    if (!entry || typeof entry !== 'object') {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       unresolved.push({
         id,
         error: 'not found',
@@ -558,9 +563,23 @@ export function evaluateEntityReferences(
       continue;
     }
 
+    const presentKinds = RECOGNIZED_REFERENCE_KINDS.filter(kind => kind in entry);
+    const hasMalformedKind = presentKinds.some(kind => {
+      const result = entry[kind];
+      return !result || typeof result !== 'object' || Array.isArray(result);
+    });
+    if (presentKinds.length === 0 || hasMalformedKind) {
+      unresolved.push({
+        id,
+        error: 'malformed response',
+        message: `Reference result for ${REFERENCE_ENTITY_LABELS[type]} ${id} did not contain recognizable reference data, so deletion cannot be verified as safe. Retry the check before deleting.`,
+      });
+      continue;
+    }
+
     const referencesByKind: Record<string, number> = {};
-    for (const [kind, result] of Object.entries(entry)) {
-      const count = countReferences(result);
+    for (const kind of presentKinds) {
+      const count = countReferences(entry[kind]);
       if (count > 0) {
         referencesByKind[kind] = count;
       }
@@ -582,12 +601,18 @@ export function evaluateEntityReferences(
     }
   }
 
-  const message =
-    blockers.length > 0
-      ? `Cannot delete ${type} yet: ${blockers.map(blocker => blocker.message).join(' ')}`
-      : unresolved.length > 0
-        ? `Cannot verify references before deleting ${type}: ${unresolved.map(item => item.message).join(' ')}`
-        : undefined;
+  const messageParts: string[] = [];
+  if (blockers.length > 0) {
+    messageParts.push(
+      `Cannot delete ${type} yet: ${blockers.map(blocker => blocker.message).join(' ')}`
+    );
+  }
+  if (unresolved.length > 0) {
+    messageParts.push(
+      `Cannot verify references before deleting ${type}: ${unresolved.map(item => item.message).join(' ')}`
+    );
+  }
+  const message = messageParts.length > 0 ? messageParts.join(' ') : undefined;
 
   return {
     type,
