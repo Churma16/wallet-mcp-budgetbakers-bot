@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { applicationLogger } from '../../lib/logger.js';
+import { writeJsonFileAtomically } from '../../lib/atomicJsonFile.js';
 
 export interface StoredRecordMessageMapping {
   readonly recordId: string;
@@ -252,29 +251,12 @@ export class TransactionMessageStore {
     }
 
     try {
-      const storageDir = path.dirname(this.storageFilePath);
-      if (!fs.existsSync(storageDir)) {
-        fs.mkdirSync(storageDir, { recursive: true });
-      }
-
       const snapshot: TransactionMessageStoreSnapshot = {
         version: 1,
         mappings: Array.from(this.mappingMap.entries()),
       };
 
-      const serialized = JSON.stringify(snapshot, null, 2);
-      const tempPath = `${this.storageFilePath}.tmp.${Date.now()}.${randomUUID()}`;
-      try {
-        fs.writeFileSync(tempPath, serialized, 'utf-8');
-        fs.renameSync(tempPath, this.storageFilePath);
-      } catch (writeError) {
-        if (fs.existsSync(tempPath)) {
-          try {
-            fs.unlinkSync(tempPath);
-          } catch {}
-        }
-        throw writeError;
-      }
+      writeJsonFileAtomically(this.storageFilePath, snapshot);
     } catch (error) {
       applicationLogger.error(
         `Failed to persist message mappings to '${this.storageFilePath}': ${

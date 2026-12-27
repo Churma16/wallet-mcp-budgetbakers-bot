@@ -1,12 +1,11 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type { SupportedMessengerChannel } from '../gateway/index.js';
 import type { CreateRecordInputPayload } from '../wallet/types.js';
 import { WalletMcpRequestError, type WalletCacheService } from '../wallet/index.js';
 import { TicketDispatchState } from '../brain/constants.js';
 import type { InternalTransactionTypeValue } from '../wallet/constants.js';
 import { applicationLogger } from '../lib/logger.js';
+import { writeJsonFileAtomically } from '../lib/atomicJsonFile.js';
 
 export interface PendingTransactionItem {
   ticketId: number;
@@ -1087,11 +1086,6 @@ export class PendingTransactionService {
     }
 
     try {
-      const storageDir = path.dirname(this.storageFilePath);
-      if (!fs.existsSync(storageDir)) {
-        fs.mkdirSync(storageDir, { recursive: true });
-      }
-
       const snapshot: PendingTransactionStorageSnapshot = {
         version: 1,
         nextTicketSequentialId: this.nextTicketSequentialId,
@@ -1102,19 +1096,7 @@ export class PendingTransactionService {
         recentlyResolvedTicketIds: Array.from(this.recentlyResolvedTicketIds.entries()),
       };
 
-      const serialized = JSON.stringify(snapshot, null, 2);
-      const tempPath = `${this.storageFilePath}.tmp.${Date.now()}.${randomUUID()}`;
-      try {
-        fs.writeFileSync(tempPath, serialized, 'utf-8');
-        fs.renameSync(tempPath, this.storageFilePath);
-      } catch (writeError) {
-        if (fs.existsSync(tempPath)) {
-          try {
-            fs.unlinkSync(tempPath);
-          } catch {}
-        }
-        throw writeError;
-      }
+      writeJsonFileAtomically(this.storageFilePath, snapshot);
     } catch (error) {
       applicationLogger.error(
         `Failed to persist pending transactions to '${this.storageFilePath}': ${error instanceof Error ? error.message : String(error)}`

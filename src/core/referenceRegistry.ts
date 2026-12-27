@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { applicationLogger } from '../lib/logger.js';
+import { writeJsonFileAtomically } from '../lib/atomicJsonFile.js';
 
 export interface InboundReferenceEntry {
   readonly reference: string;
@@ -230,19 +230,12 @@ export class InboundReferenceRegistry {
     if (!this.storageFilePath) return;
 
     try {
-      const dir = path.dirname(this.storageFilePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-
       const snapshot: InboundReferenceRegistrySnapshot = {
         version: 1,
         references: Array.from(this.referencesMap.values()),
       };
 
-      const tempFile = `${this.storageFilePath}.tmp.${process.pid}.${Date.now()}`;
-      fs.writeFileSync(tempFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-      fs.renameSync(tempFile, this.storageFilePath);
+      writeJsonFileAtomically(this.storageFilePath, snapshot);
     } catch (saveError) {
       applicationLogger.warn(
         `[InboundReferenceRegistry] Failed to save references snapshot: ${

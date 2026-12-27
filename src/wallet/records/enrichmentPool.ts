@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { applicationLogger } from '../../lib/logger.js';
+import { writeJsonFileAtomically } from '../../lib/atomicJsonFile.js';
 import type { TransactionEvidence } from '../../email/types.js';
 import { isGenericMerchant, isGenericCategory, isOnlinePlatformOrGateway } from '../../email/index.js';
 import { CommercePlatformRegistry } from '../../config/commercePlatforms.js';
@@ -243,29 +242,12 @@ export class EnrichmentPoolService {
     if (!this.storageFilePath) return;
 
     try {
-      const dir = path.dirname(this.storageFilePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-
       const snapshot: EnrichmentPoolStorageSnapshot = {
         version: 1,
         candidates: Array.from(this.poolMap.values()),
       };
 
-      const serialized = JSON.stringify(snapshot, null, 2);
-      const tempPath = `${this.storageFilePath}.tmp.${Date.now()}.${randomUUID()}`;
-      try {
-        fs.writeFileSync(tempPath, serialized, 'utf-8');
-        fs.renameSync(tempPath, this.storageFilePath);
-      } catch (writeError) {
-        if (fs.existsSync(tempPath)) {
-          try {
-            fs.unlinkSync(tempPath);
-          } catch {}
-        }
-        throw writeError;
-      }
+      writeJsonFileAtomically(this.storageFilePath, snapshot);
     } catch (saveError) {
       applicationLogger.error(
         `Failed to save enrichment pool to ${this.storageFilePath}: ${
