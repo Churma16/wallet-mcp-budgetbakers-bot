@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type { PushNotificationPayload } from './webhook.js';
 import { applicationLogger } from '../lib/logger.js';
+import { writeJsonFileAtomically } from '../lib/atomicJsonFile.js';
 
 export interface StoredPushNotification {
   readonly id: string;
@@ -138,29 +138,12 @@ export class InboundNotificationStore {
     if (!this.storageFilePath) return;
 
     try {
-      const dir = path.dirname(this.storageFilePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-
       const snapshot: InboundNotificationSnapshot = {
         version: 1,
         notifications: this.notificationList,
       };
 
-      const serialized = JSON.stringify(snapshot, null, 2);
-      const tempPath = `${this.storageFilePath}.tmp.${Date.now()}.${randomUUID()}`;
-      try {
-        fs.writeFileSync(tempPath, serialized, 'utf-8');
-        fs.renameSync(tempPath, this.storageFilePath);
-      } catch (writeError) {
-        if (fs.existsSync(tempPath)) {
-          try {
-            fs.unlinkSync(tempPath);
-          } catch {}
-        }
-        throw writeError;
-      }
+      writeJsonFileAtomically(this.storageFilePath, snapshot);
     } catch (saveError) {
       applicationLogger.error(
         `Failed to save inbound notification history to ${this.storageFilePath}: ${

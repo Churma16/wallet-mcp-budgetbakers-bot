@@ -14,6 +14,7 @@ import type {
 } from './types.js';
 import { calculateExponentialBackoff } from '../lib/resilience.js';
 import { applicationLogger } from '../lib/logger.js';
+import { writeJsonFileAtomically } from '../lib/atomicJsonFile.js';
 import { InboundReferenceRegistry } from '../core/referenceRegistry.js';
 import { PrometheusMetricsRegistry } from '../observability/index.js';
 
@@ -173,19 +174,7 @@ export class EmailListenerService {
         deadLetterQueue: trimmedDlq,
       };
 
-      const tempFilePath = `${this.cacheFilePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-      try {
-        fs.writeFileSync(tempFilePath, JSON.stringify(cachePayload, null, 2), 'utf8');
-        fs.renameSync(tempFilePath, this.cacheFilePath);
-      } finally {
-        if (fs.existsSync(tempFilePath)) {
-          try {
-            fs.unlinkSync(tempFilePath);
-          } catch {
-            // Ignore cleanup error
-          }
-        }
-      }
+      writeJsonFileAtomically(this.cacheFilePath, cachePayload);
     } catch (saveError) {
       applicationLogger.warn(`Failed to save transaction cache: ${saveError}`);
     }

@@ -211,6 +211,8 @@ describe('InboundReferenceRegistry', () => {
       }).not.toThrow();
 
       renameSpy.mockRestore();
+      // The failed save must not leak its temporary file.
+      expect(fs.readdirSync(tempDir).filter((entry) => entry.includes('.tmp.'))).toEqual([]);
     });
   });
 });
