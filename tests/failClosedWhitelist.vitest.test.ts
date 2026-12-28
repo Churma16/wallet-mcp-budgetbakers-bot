@@ -637,3 +637,33 @@ describe('fail-closed whitelist authorization and configuration validation', () 
     });
   });
 });
+
+describe('Wallet MCP endpoint TLS validation', () => {
+  it.each([
+    'http://mcp.wallet.budgetbakers.com',
+    'http://example.com:8080/mcp',
+    'ftp://mcp.wallet.budgetbakers.com',
+    'not-a-url',
+  ])('rejects non-TLS WALLET_MCP_BASE_URL %s', (walletMcpBaseUrl) => {
+    const result = validateApplicationConfiguration(
+      createBaseConfiguration({ walletMcpBaseUrl })
+    );
+    expect(
+      result.errors.some((issue) => issue.variableName === 'WALLET_MCP_BASE_URL')
+    ).toBe(true);
+  });
+
+  it.each([
+    'https://mcp.wallet.budgetbakers.com',
+    'http://localhost:8000',
+    'http://127.0.0.1:8000',
+    'http://[::1]:8000',
+  ])('accepts WALLET_MCP_BASE_URL %s', (walletMcpBaseUrl) => {
+    const result = validateApplicationConfiguration(
+      createBaseConfiguration({ walletMcpBaseUrl })
+    );
+    expect(
+      result.errors.some((issue) => issue.variableName === 'WALLET_MCP_BASE_URL')
+    ).toBe(false);
+  });
+});

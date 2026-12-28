@@ -606,6 +606,27 @@ export function validateApplicationConfiguration(
     }
   }
 
+  // 2. BudgetBakers Wallet MCP endpoint validation: the access token is a
+  // bearer credential, so it must only travel over TLS (loopback exempt for
+  // local development), per MCP authorization communication-security rules.
+  try {
+    const parsedWalletMcpUrl = new URL(config.walletMcpBaseUrl);
+    const isHttps = parsedWalletMcpUrl.protocol === 'https:';
+    const isLoopbackHttp =
+      parsedWalletMcpUrl.protocol === 'http:' && isLoopbackHost(parsedWalletMcpUrl.hostname);
+    if (!isHttps && !isLoopbackHttp) {
+      validationErrorList.push({
+        variableName: 'WALLET_MCP_BASE_URL',
+        message: `Invalid WALLET_MCP_BASE_URL '${config.walletMcpBaseUrl}'. Expected an https:// URL (http:// is only allowed for loopback hosts) so the Wallet MCP access token is never sent in cleartext.`,
+      });
+    }
+  } catch {
+    validationErrorList.push({
+      variableName: 'WALLET_MCP_BASE_URL',
+      message: `Invalid WALLET_MCP_BASE_URL '${config.walletMcpBaseUrl}'. Expected a valid https:// URL.`,
+    });
+  }
+
   // 2. BudgetBakers Wallet MCP Token validation
   if (!config.walletMcpAccessToken) {
     validationErrorList.push({
