@@ -380,7 +380,7 @@ describe('Pending Transaction Queue Persistence & Category Safeguards', () => {
       expect(backupFile).toBeDefined();
     });
 
-    it('keeps recoverable transactions when a later snapshot field is malformed', () => {
+    it('keeps recoverable transactions and restores invariants when a later snapshot field is malformed', () => {
       const now = new Date();
       const snapshot = {
         version: 1,
@@ -413,6 +413,8 @@ describe('Pending Transaction Queue Persistence & Category Safeguards', () => {
       const service = new PendingTransactionService(storageFile);
 
       expect(service.getPendingTransaction(3)?.note).toBe('Recoverable');
+      expect(service.getNextTicketSequentialId()).toBe(4);
+      expect(service.claimPendingTransaction(3)?.note).toBe('Recoverable');
       const backupFile = fs.readdirSync(tempDir).find(f => f.includes('.corrupted.'));
       expect(backupFile).toBeDefined();
     });

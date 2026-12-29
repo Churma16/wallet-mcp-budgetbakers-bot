@@ -23,14 +23,17 @@ export interface LoadedPendingState {
   nextTicketSequentialId: number;
   /**
    * True when loading threw midway and this state holds only what was
-   * revived before the failure. The caller adopts the partial state but
-   * skips purge, the restored-count log, and `nextTicketSequentialId`,
-   * matching the original incremental load.
+   * revived before the failure (with missing dispatch states backfilled to
+   * PENDING and `nextTicketSequentialId` advanced past revived IDs). The
+   * caller adopts the partial state and `nextTicketSequentialId`, but skips
+   * purge and the restored-count info log.
    */
   partialRecovery: boolean;
 }
 
-function parseSafeDate(value: unknown, fallback: Date): Date {
+function parseSafeDate(value: unknown, fallback: Date): Date;
+function parseSafeDate(value: unknown, fallback?: undefined): Date | undefined;
+function parseSafeDate(value: unknown, fallback?: Date): Date | undefined {
   if (typeof value === 'string' || typeof value === 'number') {
     const parsed = new Date(value);
     if (!Number.isNaN(parsed.getTime())) {
@@ -40,14 +43,34 @@ function parseSafeDate(value: unknown, fallback: Date): Date {
   return fallback;
 }
 
-function parseSafeOptionalDate(value: unknown): Date | undefined {
-  if (typeof value === 'string' || typeof value === 'number') {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed;
+function backfillMissingDispatchStates(
+  dispatchStateMap: Map<number, PendingTransactionDispatchState>,
+  ...ticketMaps: ReadonlyArray<ReadonlyMap<number, unknown>>
+): void {
+  for (const ticketMap of ticketMaps) {
+    for (const ticketId of ticketMap.keys()) {
+      if (!dispatchStateMap.has(ticketId)) {
+        dispatchStateMap.set(ticketId, TicketDispatchState.Pending);
+      }
     }
   }
-  return undefined;
+}
+
+function computeNextTicketSequentialId(
+  persistedNextId: unknown,
+  ...ticketMaps: ReadonlyArray<ReadonlyMap<number, unknown>>
+): number {
+  let maxActiveId = 0;
+  for (const ticketMap of ticketMaps) {
+    for (const ticketId of ticketMap.keys()) {
+      if (ticketId > maxActiveId) {
+        maxActiveId = ticketId;
+      }
+    }
+  }
+  return typeof persistedNextId === 'number' && persistedNextId > maxActiveId
+    ? persistedNextId
+    : maxActiveId + 1;
 }
 
 /**
@@ -100,7 +123,7 @@ export function loadPendingSnapshotFromDisk(
           ...rawDraft,
           createdAt: parseSafeDate(rawDraft.createdAt, new Date()),
           expiresAt: parseSafeDate(rawDraft.expiresAt, fallbackExpiresAt),
-          sourceReferenceInstant: parseSafeOptionalDate(rawDraft.sourceReferenceInstant),
+          sourceReferenceInstant: parseSafeDate(rawDraft.sourceReferenceInstant),
         };
         pendingAccountSelectionDraftMap.set(revivedDraft.ticketId, revivedDraft);
       }
@@ -114,7 +137,7 @@ export function loadPendingSnapshotFromDisk(
           ...rawDraft,
           createdAt: parseSafeDate(rawDraft.createdAt, new Date()),
           expiresAt: parseSafeDate(rawDraft.expiresAt, fallbackExpiresAt),
-          sourceReferenceInstant: parseSafeOptionalDate(rawDraft.sourceReferenceInstant),
+          sourceReferenceInstant: parseSafeDate(rawDraft.sourceReferenceInstant),
         };
         pendingCategorySelectionDraftMap.set(revivedDraft.ticketId, revivedDraft);
       }
@@ -138,21 +161,12 @@ export function loadPendingSnapshotFromDisk(
       }
     }
 
-    for (const ticketId of pendingTransactionMap.keys()) {
-      if (!dispatchStateMap.has(ticketId)) {
-        dispatchStateMap.set(ticketId, TicketDispatchState.Pending);
-      }
-    }
-    for (const ticketId of pendingAccountSelectionDraftMap.keys()) {
-      if (!dispatchStateMap.has(ticketId)) {
-        dispatchStateMap.set(ticketId, TicketDispatchState.Pending);
-      }
-    }
-    for (const ticketId of pendingCategorySelectionDraftMap.keys()) {
-      if (!dispatchStateMap.has(ticketId)) {
-        dispatchStateMap.set(ticketId, TicketDispatchState.Pending);
-      }
-    }
+    backfillMissingDispatchStates(
+      dispatchStateMap,
+      pendingTransactionMap,
+      pendingAccountSelectionDraftMap,
+      pendingCategorySelectionDraftMap
+    );
 
     if (Array.isArray(data.recentlyResolvedTicketIds)) {
       for (const [ticketId, timestamp] of data.recentlyResolvedTicketIds) {
@@ -162,16 +176,12 @@ export function loadPendingSnapshotFromDisk(
       }
     }
 
-    const allTicketIds = [
-      ...Array.from(pendingTransactionMap.keys()),
-      ...Array.from(pendingAccountSelectionDraftMap.keys()),
-      ...Array.from(pendingCategorySelectionDraftMap.keys()),
-    ];
-    const maxActiveId = allTicketIds.length > 0 ? Math.max(...allTicketIds) : 0;
-    const nextTicketSequentialId =
-      typeof data.nextTicketSequentialId === 'number' && data.nextTicketSequentialId > maxActiveId
-        ? data.nextTicketSequentialId
-        : maxActiveId + 1;
+    const nextTicketSequentialId = computeNextTicketSequentialId(
+      data.nextTicketSequentialId,
+      pendingTransactionMap,
+      pendingAccountSelectionDraftMap,
+      pendingCategorySelectionDraftMap
+    );
 
     return {
       pendingTransactionMap,
@@ -191,15 +201,27 @@ export function loadPendingSnapshotFromDisk(
         fs.copyFileSync(storageFilePath, `${storageFilePath}.corrupted.${Date.now()}`);
       }
     } catch {}
-    // Preserve whatever was revived before the failure, as the original
-    // incremental load into the service's own maps did.
+    // Preserve entries revived before the failure and restore dispatch/ID
+    // invariants so recovered tickets remain claimable and cannot collide.
+    backfillMissingDispatchStates(
+      dispatchStateMap,
+      pendingTransactionMap,
+      pendingAccountSelectionDraftMap,
+      pendingCategorySelectionDraftMap
+    );
+    const nextTicketSequentialId = computeNextTicketSequentialId(
+      undefined,
+      pendingTransactionMap,
+      pendingAccountSelectionDraftMap,
+      pendingCategorySelectionDraftMap
+    );
     return {
       pendingTransactionMap,
       pendingAccountSelectionDraftMap,
       pendingCategorySelectionDraftMap,
       dispatchStateMap,
       recentlyResolvedTicketIds,
-      nextTicketSequentialId: 1,
+      nextTicketSequentialId,
       partialRecovery: true,
     };
   }

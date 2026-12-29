@@ -2,6 +2,9 @@ import type { CreateRecordInputPayload } from '../wallet/types.js';
 import { WalletMcpRequestError, type WalletCacheService } from '../wallet/index.js';
 import type { PendingTransactionItem } from './pendingTypes.js';
 
+/**
+ * Builds standard Wallet MCP record payload(s) from a pending transaction candidate item.
+ */
 export function buildRecordsForPendingItem(
   item: PendingTransactionItem,
   walletCacheService?: WalletCacheService
