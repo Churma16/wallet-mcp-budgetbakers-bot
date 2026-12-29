@@ -146,6 +146,28 @@ describe('doctor diagnostics', () => {
     expect(renderedOutput).toContain('[ERROR] AI/gemini');
   });
 
+  it.each(['http://wallet.example.com', 'not-a-url'])(
+    'skips the Wallet MCP probe when WALLET_MCP_BASE_URL fails validation (%s)',
+    async (walletMcpBaseUrl) => {
+      const config = { ...createConfiguration(), walletMcpBaseUrl };
+      const dependencies = createDependencies();
+      const results = await runDoctorDiagnostics(config, dependencies);
+
+      expect(dependencies.probeWalletMcp).not.toHaveBeenCalled();
+      expect(results).toContainEqual({
+        status: 'ERROR',
+        check: 'Configuration/WALLET_MCP_BASE_URL',
+        message: 'Set WALLET_MCP_BASE_URL to https://mcp.wallet.budgetbakers.com.',
+      });
+      expect(results).toContainEqual({
+        status: 'ERROR',
+        check: 'Wallet MCP',
+        message:
+          'Connection probe skipped: WALLET_MCP_BASE_URL failed validation, so the access token was not sent.',
+      });
+    }
+  );
+
   it('fails runtime compatibility below Node.js 22', async () => {
     const config = createConfiguration();
     const results = await runDoctorDiagnostics(

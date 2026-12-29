@@ -637,3 +637,50 @@ describe('fail-closed whitelist authorization and configuration validation', () 
     });
   });
 });
+
+describe('Wallet MCP endpoint TLS validation', () => {
+  it.each([
+    'http://mcp.wallet.budgetbakers.com',
+    'http://example.com:8080/mcp',
+    'HTTP://mcp.wallet.budgetbakers.com',
+    'http://0.0.0.0:8000',
+    'ftp://mcp.wallet.budgetbakers.com',
+    'not-a-url',
+  ])('rejects non-TLS WALLET_MCP_BASE_URL %s', (walletMcpBaseUrl) => {
+    const result = validateApplicationConfiguration(
+      createBaseConfiguration({ walletMcpBaseUrl })
+    );
+    expect(
+      result.errors.some((issue) => issue.variableName === 'WALLET_MCP_BASE_URL')
+    ).toBe(true);
+  });
+
+  it.each([
+    'https://mcp.wallet.budgetbakers.com',
+    'HTTPS://mcp.wallet.budgetbakers.com',
+    'http://localhost:8000',
+    'http://127.0.0.1:8000',
+    'http://[::1]:8000',
+  ])('accepts WALLET_MCP_BASE_URL %s', (walletMcpBaseUrl) => {
+    const result = validateApplicationConfiguration(
+      createBaseConfiguration({ walletMcpBaseUrl })
+    );
+    expect(
+      result.errors.some((issue) => issue.variableName === 'WALLET_MCP_BASE_URL')
+    ).toBe(false);
+  });
+
+  it('redacts URL credentials from the rejection message', () => {
+    const result = validateApplicationConfiguration(
+      createBaseConfiguration({
+        walletMcpBaseUrl: 'http://wallet-user:super-secret@example.com/mcp',
+      })
+    );
+    const endpointIssue = result.errors.find((issue) => issue.variableName === 'WALLET_MCP_BASE_URL');
+
+    expect(endpointIssue?.message).toContain("'http://example.com' is not a TLS endpoint");
+    expect(endpointIssue?.message).not.toContain('super-secret');
+    expect(endpointIssue?.message).not.toContain('wallet-user');
+    expect(endpointIssue?.hint).toBeDefined();
+  });
+});

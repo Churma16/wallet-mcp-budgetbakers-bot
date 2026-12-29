@@ -32,6 +32,7 @@ export interface ConfigurationValidationResult {
 export const DEFAULT_APP_TIMEZONE = 'Asia/Jakarta';
 export const DEFAULT_APP_CURRENCY = 'IDR';
 export const DEFAULT_APP_LANGUAGE: 'id' | 'en' = 'id';
+export const DEFAULT_WALLET_MCP_BASE_URL = 'https://mcp.wallet.budgetbakers.com';
 
 /**
  * Checks whether a timezone string is a valid IANA timezone identifier.
@@ -376,7 +377,7 @@ export function loadEnvironmentConfiguration(
   );
   const ocrFallbackToVision = process.env.OCR_FALLBACK_TO_VISION !== 'false';
 
-  const walletMcpBaseUrl = process.env.WALLET_MCP_BASE_URL || 'https://mcp.wallet.budgetbakers.com';
+  const walletMcpBaseUrl = process.env.WALLET_MCP_BASE_URL || DEFAULT_WALLET_MCP_BASE_URL;
   const walletMcpAccessToken = process.env.WALLET_MCP_ACCESS_TOKEN || '';
   const whatsappSessionPath = process.env.WHATSAPP_SESSION_PATH || './auth_session';
   const logRetentionDays = Number.parseInt(process.env.LOG_RETENTION_DAYS || '7', 10) || 7;
@@ -606,7 +607,36 @@ export function validateApplicationConfiguration(
     }
   }
 
-  // 2. BudgetBakers Wallet MCP Token validation
+  // 2. BudgetBakers Wallet MCP endpoint and token validation: the access token
+  // is a bearer credential, so the endpoint must use TLS (http:// is exempt
+  // only for loopback hosts used in local development), per MCP authorization
+  // communication-security rules.
+  let parsedWalletMcpEndpoint: URL | undefined;
+  try {
+    parsedWalletMcpEndpoint = new URL(config.walletMcpBaseUrl);
+  } catch {
+    // Unparseable values are rejected below as "not a valid URL".
+  }
+
+  const walletMcpEndpointUsesTls =
+    parsedWalletMcpEndpoint !== undefined &&
+    (parsedWalletMcpEndpoint.protocol === 'https:' ||
+      (parsedWalletMcpEndpoint.protocol === 'http:' &&
+        isLoopbackHost(parsedWalletMcpEndpoint.hostname)));
+
+  if (!walletMcpEndpointUsesTls) {
+    // Describe only the scheme and host: the raw value may carry credentials
+    // or query tokens that must not reach application logs.
+    const rejectedEndpointDescription = parsedWalletMcpEndpoint
+      ? `'${parsedWalletMcpEndpoint.protocol}//${parsedWalletMcpEndpoint.host}' is not a TLS endpoint`
+      : 'the configured value is not a valid URL';
+    validationErrorList.push({
+      variableName: 'WALLET_MCP_BASE_URL',
+      message: `Invalid WALLET_MCP_BASE_URL: ${rejectedEndpointDescription}. The endpoint must use https:// (http:// is allowed only for loopback hosts) so the Wallet MCP access token is never sent in cleartext.`,
+      hint: `Set WALLET_MCP_BASE_URL to ${DEFAULT_WALLET_MCP_BASE_URL}.`,
+    });
+  }
+
   if (!config.walletMcpAccessToken) {
     validationErrorList.push({
       variableName: 'WALLET_MCP_ACCESS_TOKEN',
