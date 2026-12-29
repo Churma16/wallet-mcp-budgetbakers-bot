@@ -146,6 +146,25 @@ describe('doctor diagnostics', () => {
     expect(renderedOutput).toContain('[ERROR] AI/gemini');
   });
 
+  it('skips the Wallet MCP probe when the endpoint is not a TLS endpoint', async () => {
+    const config = { ...createConfiguration(), walletMcpBaseUrl: 'http://wallet.example.com' };
+    const dependencies = createDependencies();
+    const results = await runDoctorDiagnostics(config, dependencies);
+
+    expect(dependencies.probeWalletMcp).not.toHaveBeenCalled();
+    expect(results).toContainEqual({
+      status: 'ERROR',
+      check: 'Configuration/WALLET_MCP_BASE_URL',
+      message: 'Set WALLET_MCP_BASE_URL to https://mcp.wallet.budgetbakers.com.',
+    });
+    expect(results).toContainEqual({
+      status: 'ERROR',
+      check: 'Wallet MCP',
+      message:
+        'Connection probe skipped: WALLET_MCP_BASE_URL is not a TLS endpoint, so the access token was not sent.',
+    });
+  });
+
   it('fails runtime compatibility below Node.js 22', async () => {
     const config = createConfiguration();
     const results = await runDoctorDiagnostics(

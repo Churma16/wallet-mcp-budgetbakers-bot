@@ -297,7 +297,11 @@ export async function runDoctorDiagnostics(
     }
   }
 
-  if (config.walletMcpAccessToken) {
+  const walletMcpEndpointError = configurationValidation.errors.find(
+    issue => issue.variableName === 'WALLET_MCP_BASE_URL'
+  );
+
+  if (config.walletMcpAccessToken && !walletMcpEndpointError) {
     try {
       const probeResult = await dependencies.probeWalletMcp(config);
       results.push({
@@ -453,6 +457,13 @@ export async function runDoctorDiagnostics(
         message: 'Connection failed. Check the MCP URL, access token, required scopes, and network access.',
       });
     }
+  } else if (config.walletMcpAccessToken) {
+    results.push({
+      status: 'ERROR',
+      check: 'Wallet MCP',
+      message:
+        'Connection probe skipped: WALLET_MCP_BASE_URL is not a TLS endpoint, so the access token was not sent.',
+    });
   }
 
   for (let index = 0; index < config.aiProviders.length; index++) {

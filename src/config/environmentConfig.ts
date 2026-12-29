@@ -606,28 +606,36 @@ export function validateApplicationConfiguration(
     }
   }
 
-  // 2. BudgetBakers Wallet MCP endpoint validation: the access token is a
-  // bearer credential, so it must only travel over TLS (loopback exempt for
-  // local development), per MCP authorization communication-security rules.
+  // 2. BudgetBakers Wallet MCP endpoint and token validation: the access token
+  // is a bearer credential, so the endpoint must use TLS (http:// is exempt
+  // only for loopback hosts used in local development), per MCP authorization
+  // communication-security rules.
+  let parsedWalletMcpEndpoint: URL | undefined;
   try {
-    const parsedWalletMcpUrl = new URL(config.walletMcpBaseUrl);
-    const isHttps = parsedWalletMcpUrl.protocol === 'https:';
-    const isLoopbackHttp =
-      parsedWalletMcpUrl.protocol === 'http:' && isLoopbackHost(parsedWalletMcpUrl.hostname);
-    if (!isHttps && !isLoopbackHttp) {
-      validationErrorList.push({
-        variableName: 'WALLET_MCP_BASE_URL',
-        message: `Invalid WALLET_MCP_BASE_URL '${config.walletMcpBaseUrl}'. Expected an https:// URL (http:// is only allowed for loopback hosts) so the Wallet MCP access token is never sent in cleartext.`,
-      });
-    }
+    parsedWalletMcpEndpoint = new URL(config.walletMcpBaseUrl);
   } catch {
+    parsedWalletMcpEndpoint = undefined;
+  }
+
+  const walletMcpEndpointUsesTls =
+    parsedWalletMcpEndpoint !== undefined &&
+    (parsedWalletMcpEndpoint.protocol === 'https:' ||
+      (parsedWalletMcpEndpoint.protocol === 'http:' &&
+        isLoopbackHost(parsedWalletMcpEndpoint.hostname)));
+
+  if (!walletMcpEndpointUsesTls) {
+    // Describe only the scheme and host: the raw value may carry credentials
+    // or query tokens that must not reach application logs.
+    const rejectedEndpointDescription = parsedWalletMcpEndpoint
+      ? `'${parsedWalletMcpEndpoint.protocol}//${parsedWalletMcpEndpoint.host}' is not a TLS endpoint`
+      : 'the configured value is not a valid URL';
     validationErrorList.push({
       variableName: 'WALLET_MCP_BASE_URL',
-      message: `Invalid WALLET_MCP_BASE_URL '${config.walletMcpBaseUrl}'. Expected a valid https:// URL.`,
+      message: `Invalid WALLET_MCP_BASE_URL: ${rejectedEndpointDescription}. The endpoint must use https:// (http:// is allowed only for loopback hosts) so the Wallet MCP access token is never sent in cleartext.`,
+      hint: 'Set WALLET_MCP_BASE_URL to https://mcp.wallet.budgetbakers.com.',
     });
   }
 
-  // 2. BudgetBakers Wallet MCP Token validation
   if (!config.walletMcpAccessToken) {
     validationErrorList.push({
       variableName: 'WALLET_MCP_ACCESS_TOKEN',
