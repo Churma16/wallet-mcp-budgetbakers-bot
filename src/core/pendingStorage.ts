@@ -24,9 +24,9 @@ export interface LoadedPendingState {
   /**
    * True when loading threw midway and this state holds only what was
    * revived before the failure (with missing dispatch states backfilled to
-   * PENDING and `nextTicketSequentialId` advanced past revived IDs). The
-   * caller adopts the partial state and `nextTicketSequentialId`, but skips
-   * purge and the restored-count info log.
+   * UNKNOWN to fail closed and `nextTicketSequentialId` advanced past revived
+   * IDs). The caller adopts the partial state and `nextTicketSequentialId`,
+   * but skips purge and the restored-count info log.
    */
   partialRecovery: boolean;
 }
@@ -45,12 +45,13 @@ function parseSafeDate(value: unknown, fallback?: Date): Date | undefined {
 
 function backfillMissingDispatchStates(
   dispatchStateMap: Map<number, PendingTransactionDispatchState>,
+  fallbackState: PendingTransactionDispatchState,
   ...ticketMaps: ReadonlyArray<ReadonlyMap<number, unknown>>
 ): void {
   for (const ticketMap of ticketMaps) {
     for (const ticketId of ticketMap.keys()) {
       if (!dispatchStateMap.has(ticketId)) {
-        dispatchStateMap.set(ticketId, TicketDispatchState.Pending);
+        dispatchStateMap.set(ticketId, fallbackState);
       }
     }
   }
@@ -163,6 +164,7 @@ export function loadPendingSnapshotFromDisk(
 
     backfillMissingDispatchStates(
       dispatchStateMap,
+      TicketDispatchState.Pending,
       pendingTransactionMap,
       pendingAccountSelectionDraftMap,
       pendingCategorySelectionDraftMap
@@ -201,10 +203,12 @@ export function loadPendingSnapshotFromDisk(
         fs.copyFileSync(storageFilePath, `${storageFilePath}.corrupted.${Date.now()}`);
       }
     } catch {}
-    // Preserve entries revived before the failure and restore dispatch/ID
-    // invariants so recovered tickets remain claimable and cannot collide.
+    // Preserve entries revived before the failure and fail closed on unparsed
+    // dispatch states (UNKNOWN) so interrupted/uncertain tickets cannot be
+    // double-committed while revived IDs stay protected from collisions.
     backfillMissingDispatchStates(
       dispatchStateMap,
+      TicketDispatchState.Unknown,
       pendingTransactionMap,
       pendingAccountSelectionDraftMap,
       pendingCategorySelectionDraftMap
