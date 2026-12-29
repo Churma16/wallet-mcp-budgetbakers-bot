@@ -314,6 +314,7 @@ export class EmailListenerService {
   public markMessageAsProcessed(messageId: string): void {
     const cleanId = messageId.replace(/^<|>$/g, '');
     this.processedMessageIdSet.add(messageId);
+    this.forcedRetryMessageIdSet.delete(cleanId);
     this.failedAttemptMap.delete(messageId);
     this.failedAttemptMap.delete(cleanId);
     this.failedAttemptMap.delete(`<${cleanId}>`);
@@ -361,6 +362,7 @@ export class EmailListenerService {
    */
   public clearDeadLetterQueue(): void {
     this.deadLetterQueue = [];
+    this.forcedRetryMessageIdSet.clear();
     this.savePersistentCache();
   }
 
@@ -408,38 +410,13 @@ export class EmailListenerService {
       this.failedAttemptMap.delete(dlqItem.messageId);
       this.failedAttemptMap.delete(cleanId);
       this.failedAttemptMap.delete(`<${cleanId}>`);
-    }
-    for (const dlqItem of requeued) {
-      const cleanId = dlqItem.messageId.replace(/^<|>$/g, '');
-      this.forcedRetryMessageIdSet.add(dlqItem.messageId);
-      this.forcedRetryMessageIdSet.add(cleanId);
-      this.forcedRetryMessageIdSet.add(`<${cleanId}>`);
+      if (cleanId) {
+        this.forcedRetryMessageIdSet.add(cleanId);
+      }
     }
     this.deadLetterQueue = [];
     this.savePersistentCache();
     return requeued;
-  }
-
-  /**
-   * Checks whether a message ID was explicitly re-queued from the DLQ for retry
-   */
-  private isForcedRetryMessage(messageId: string): boolean {
-    const cleanId = messageId.replace(/^<|>$/g, '');
-    return (
-      this.forcedRetryMessageIdSet.has(messageId) ||
-      this.forcedRetryMessageIdSet.has(cleanId) ||
-      this.forcedRetryMessageIdSet.has(`<${cleanId}>`)
-    );
-  }
-
-  /**
-   * Drops the forced-retry marker for a message ID once it has been handled
-   */
-  private clearForcedRetryMessage(messageId: string): void {
-    const cleanId = messageId.replace(/^<|>$/g, '');
-    this.forcedRetryMessageIdSet.delete(messageId);
-    this.forcedRetryMessageIdSet.delete(cleanId);
-    this.forcedRetryMessageIdSet.delete(`<${cleanId}>`);
   }
 
   /**
@@ -456,6 +433,7 @@ export class EmailListenerService {
       if (this.isMessageInFlight(item.messageId)) {
         continue;
       }
+      this.forcedRetryMessageIdSet.delete(item.messageId.replace(/^<|>$/g, ''));
       if (this.deadLetterQueue.some(existing => existing.messageId === item.messageId)) {
         continue;
       }
@@ -855,7 +833,7 @@ export class EmailListenerService {
 
           // A DLQ retry must not be terminal-rejected by the scan-window cutoff, otherwise
           // it would be re-marked processed and silently lost instead of restored to the DLQ.
-          const isForcedRetry = this.isForcedRetryMessage(rawMessageId);
+          const isForcedRetry = this.forcedRetryMessageIdSet.has(rawMessageId.replace(/^<|>$/g, ''));
 
           // Evaluate through Gate 1: Logic & Dictionary
           const gateResult = evaluateEmailThroughGateOne(
@@ -875,7 +853,6 @@ export class EmailListenerService {
               this.markMessageAsProcessed(rawMessageId);
               this.savePersistentCache();
             }
-            this.clearForcedRetryMessage(rawMessageId);
 
             applicationLogger.info('[Gate 1 Skip] Email rejected by initial transaction gate.');
             applicationLogger.fileDetail('email', 'Gate 1 Rejected Email Candidate', {
@@ -912,7 +889,6 @@ export class EmailListenerService {
             detectedCount++;
             // Only persist a transaction candidate after downstream handling succeeds.
             this.markMessageAsProcessed(rawMessageId);
-            this.clearForcedRetryMessage(rawMessageId);
             this.savePersistentCache();
           } finally {
             // Release the in-flight claim. If rejected by downstream error, remains retryable on next scan.
