@@ -380,6 +380,48 @@ describe('Pending Transaction Queue Persistence & Category Safeguards', () => {
       expect(backupFile).toBeDefined();
     });
 
+    it('keeps recoverable transactions and fails closed on unparsed dispatch states', () => {
+      const now = new Date();
+      const baseItem = {
+        sourceType: 'EMAIL' as const,
+        bankDisplayName: 'BCA',
+        accountNameHint: 'BCA',
+        counterParty: 'Merchant',
+        amount: -10000,
+        transactionType: 'EXPENSE' as const,
+        matchedAccountId: 'acc-1',
+        recordDate: now.toISOString(),
+        createdAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
+      };
+      const snapshot = {
+        version: 1,
+        nextTicketSequentialId: 4,
+        pendingTransactions: [
+          { ...baseItem, ticketId: 2, note: 'ParsedBeforeFailure' },
+          { ...baseItem, ticketId: 3, note: 'UnparsedAfterFailure' },
+        ],
+        pendingAccountSelectionDrafts: [],
+        pendingCategorySelectionDrafts: [],
+        // Ticket #2 parses before the malformed entry; ticket #3's state is
+        // never reached and must fail closed as UNKNOWN instead of PENDING.
+        dispatchStates: [[2, TicketDispatchState.Pending], 123, [3, TicketDispatchState.Unknown]],
+        recentlyResolvedTicketIds: [],
+      };
+      fs.writeFileSync(storageFile, JSON.stringify(snapshot, null, 2), 'utf-8');
+
+      const service = new PendingTransactionService(storageFile);
+
+      expect(service.getPendingTransaction(2)?.note).toBe('ParsedBeforeFailure');
+      expect(service.getPendingTransactionState(2)).toBe(TicketDispatchState.Pending);
+      expect(service.getPendingTransaction(3)?.note).toBe('UnparsedAfterFailure');
+      expect(service.getPendingTransactionState(3)).toBe(TicketDispatchState.Unknown);
+      expect(service.claimPendingTransaction(3)).toBeUndefined();
+      expect(service.getNextTicketSequentialId()).toBe(4);
+      const backupFile = fs.readdirSync(tempDir).find(f => f.includes('.corrupted.'));
+      expect(backupFile).toBeDefined();
+    });
+
     it('cleans up temporary files if renameSync fails during saveToStorage', () => {
       const service = new PendingTransactionService(storageFile);
       const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
