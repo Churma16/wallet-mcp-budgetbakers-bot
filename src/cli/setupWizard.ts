@@ -1,4 +1,5 @@
 import {
+  DEFAULT_WALLET_MCP_BASE_URL,
   isValidIanaTimezone,
   normalizePhoneNumber,
   SupportedAiProviderType,
@@ -553,17 +554,17 @@ export async function collectSetupConfiguration(
 
   const isCustomBaseUrl = Boolean(
     existingValues.WALLET_MCP_BASE_URL &&
-    existingValues.WALLET_MCP_BASE_URL !== 'https://mcp.wallet.budgetbakers.com'
+    existingValues.WALLET_MCP_BASE_URL !== DEFAULT_WALLET_MCP_BASE_URL
   );
 
   if (options.isAdvanced || options.isDev || isCustomBaseUrl) {
     updates.WALLET_MCP_BASE_URL = await promptRequiredText(
       prompter,
       'Wallet MCP base URL',
-      existingValues.WALLET_MCP_BASE_URL || 'https://mcp.wallet.budgetbakers.com'
+      existingValues.WALLET_MCP_BASE_URL || DEFAULT_WALLET_MCP_BASE_URL
     );
   } else {
-    updates.WALLET_MCP_BASE_URL = existingValues.WALLET_MCP_BASE_URL || 'https://mcp.wallet.budgetbakers.com';
+    updates.WALLET_MCP_BASE_URL = existingValues.WALLET_MCP_BASE_URL || DEFAULT_WALLET_MCP_BASE_URL;
   }
 
   const walletToken = await promptCredential(

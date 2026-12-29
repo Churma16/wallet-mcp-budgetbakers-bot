@@ -462,7 +462,7 @@ export async function runDoctorDiagnostics(
       status: 'ERROR',
       check: 'Wallet MCP',
       message:
-        'Connection probe skipped: WALLET_MCP_BASE_URL is not a TLS endpoint, so the access token was not sent.',
+        'Connection probe skipped: WALLET_MCP_BASE_URL failed validation, so the access token was not sent.',
     });
   }
 
