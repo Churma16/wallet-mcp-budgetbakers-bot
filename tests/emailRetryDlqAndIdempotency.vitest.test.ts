@@ -474,6 +474,220 @@ describe('Email AI Error Propagation, Retry DLQ, and Idempotency', () => {
       }
     });
 
+    it('retries a DLQ email older than the scan window instead of dropping it at the cutoff', async () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-old-'));
+      const detectedMessages: string[] = [];
+
+      const messageId = 'old-failure@example.com';
+      const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+      const rawEmail = [
+        'From: noreply.livin@bankmandiri.co.id',
+        'To: user@example.com',
+        'Subject: Pembayaran Berhasil!',
+        `Date: ${threeHoursAgo.toUTCString()}`,
+        `Message-ID: <${messageId}>`,
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'Nominal: Rp 120.000\nNo. Referensi: REF-OLD-01',
+      ].join('\r\n');
+
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async event => {
+            detectedMessages.push(event.rawMessageId);
+          },
+          cacheDir
+        );
+
+        (service as any).deadLetterQueue = [
+          {
+            messageId: `<${messageId}>`,
+            subject: 'Pembayaran Berhasil!',
+            sender: 'noreply.livin@bankmandiri.co.id',
+            date: threeHoursAgo.toISOString(),
+            attempts: 3,
+            lastError: 'Error: custom error (gemini-only): canceled',
+            failedAt: new Date().toISOString(),
+          },
+        ];
+        service.markMessageAsProcessed(`<${messageId}>`);
+
+        service.retryDeadLetterQueue();
+        expect(service.getOldestDeadLetterAgeMinutes()).toBeNull();
+
+        (service as any).imapClient = {
+          usable: true,
+          search: async () => [1],
+          fetchOne: async () => ({
+            source: Buffer.from(rawEmail, 'utf8'),
+            internalDate: threeHoursAgo,
+            envelope: { from: [{ address: 'noreply.livin@bankmandiri.co.id' }], messageId: `<${messageId}>` },
+          }),
+        };
+
+        await service.scanRecentMessages();
+
+        expect(detectedMessages).toEqual([`<${messageId}>`]);
+        expect(service.getDeadLetterQueue()).toHaveLength(0);
+        expect(service.isMessageAlreadyProcessed(`<${messageId}>`)).toBe(true);
+        expect((service as any).forcedRetryMessageIdSet.size).toBe(0);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
+    it('keeps cutoff rejection for non-DLQ old emails and clears forced-retry markers on Gate 1 reject, restore, clear, and empty IDs', async () => {
+      const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-markers-'));
+      const detectedMessages: string[] = [];
+      const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+
+      const makeRawEmail = (id: string, body: string) =>
+        [
+          'From: noreply.livin@bankmandiri.co.id',
+          'To: user@example.com',
+          'Subject: Pembayaran Berhasil!',
+          `Date: ${threeHoursAgo.toUTCString()}`,
+          `Message-ID: <${id}>`,
+          'Content-Type: text/plain; charset=utf-8',
+          '',
+          body,
+        ].join('\r\n');
+
+      const nonDlqId = 'non-dlq-old@example.com';
+      const dupRefId = 'dlq-dup-ref@example.com';
+      const restoreId = 'dlq-restore@example.com';
+      const terminalId = 'dlq-terminal@example.com';
+
+      try {
+        const service = new EmailListenerService(
+          'imap.example.com',
+          993,
+          'user@example.com',
+          'password',
+          10,
+          async event => {
+            detectedMessages.push(event.rawMessageId);
+            if (event.rawMessageId === `<${terminalId}>` || event.rawMessageId === `<${restoreId}>`) {
+              throw new Error('downstream failure');
+            }
+          },
+          cacheDir
+        );
+
+        service.recordProcessedTransaction(undefined, 'REFDUP01');
+        (service as any).deadLetterQueue = [
+          {
+            messageId: '',
+            subject: 'Empty ID',
+            sender: 'noreply.livin@bankmandiri.co.id',
+            date: threeHoursAgo.toISOString(),
+            attempts: 3,
+            lastError: 'err',
+            failedAt: new Date().toISOString(),
+          },
+          {
+            messageId: `<${dupRefId}>`,
+            subject: 'Pembayaran Berhasil!',
+            sender: 'noreply.livin@bankmandiri.co.id',
+            date: threeHoursAgo.toISOString(),
+            attempts: 3,
+            lastError: 'err',
+            failedAt: new Date().toISOString(),
+          },
+          {
+            messageId: `<${restoreId}>`,
+            subject: 'Pembayaran Berhasil!',
+            sender: 'noreply.livin@bankmandiri.co.id',
+            date: threeHoursAgo.toISOString(),
+            attempts: 3,
+            lastError: 'err',
+            failedAt: new Date().toISOString(),
+          },
+        ];
+
+        const requeued = service.retryDeadLetterQueue();
+        expect((service as any).forcedRetryMessageIdSet.has('')).toBe(false);
+        expect((service as any).forcedRetryMessageIdSet.has(dupRefId)).toBe(true);
+        expect((service as any).forcedRetryMessageIdSet.has(restoreId)).toBe(true);
+
+        const emails = new Map<string, { id: string; raw: string }>([
+          ['1', { id: nonDlqId, raw: makeRawEmail(nonDlqId, 'Nominal: Rp 50.000\nNo. Referensi: REF-NON-DLQ') }],
+          ['2', { id: dupRefId, raw: makeRawEmail(dupRefId, 'Nominal: Rp 60.000\nNo. Referensi: REFDUP01') }],
+          ['3', { id: restoreId, raw: makeRawEmail(restoreId, 'Nominal: Rp 70.000\nNo. Referensi: REF-RESTORE-01') }],
+        ]);
+        (service as any).imapClient = {
+          usable: true,
+          search: async () => [1, 2, 3],
+          fetchOne: async (uid: string | number) => {
+            const entry = emails.get(String(uid))!;
+            return {
+              source: Buffer.from(entry.raw, 'utf8'),
+              internalDate: threeHoursAgo,
+              envelope: { from: [{ address: 'noreply.livin@bankmandiri.co.id' }], messageId: `<${entry.id}>` },
+            };
+          },
+        };
+
+        await service.scanRecentMessages();
+
+        // Non-DLQ old email stays rejected at Gate 1 cutoff; dup-ref DLQ email is rejected and cleared.
+        expect(detectedMessages).toEqual([`<${restoreId}>`]);
+        expect(service.isMessageAlreadyProcessed(`<${nonDlqId}>`)).toBe(true);
+        expect((service as any).forcedRetryMessageIdSet.has(dupRefId)).toBe(false);
+
+        // Restoring the failed retry puts it back in DLQ and clears its forced-retry marker,
+        // preventing a later background poll from retrying it outside /retrydlq.
+        expect(service.restoreDeadLetterQueueItems(requeued.filter(item => item.messageId))).toBe(1);
+        expect((service as any).forcedRetryMessageIdSet.has(restoreId)).toBe(false);
+
+        detectedMessages.length = 0;
+        await service.scanRecentMessages();
+        expect(detectedMessages).toEqual([]);
+        expect(service.getDeadLetterQueue()).toHaveLength(1);
+
+        // Terminal DLQ re-entry via maxRetryAttempts clears the forced-retry marker.
+        (service as any).maxRetryAttempts = 1;
+        (service as any).deadLetterQueue = [
+          {
+            messageId: `<${terminalId}>`,
+            subject: 'Pembayaran Berhasil!',
+            sender: 'noreply.livin@bankmandiri.co.id',
+            date: threeHoursAgo.toISOString(),
+            attempts: 1,
+            lastError: 'err',
+            failedAt: new Date().toISOString(),
+          },
+        ];
+        service.retryDeadLetterQueue();
+        expect((service as any).forcedRetryMessageIdSet.has(terminalId)).toBe(true);
+        (service as any).imapClient = {
+          usable: true,
+          search: async () => [4],
+          fetchOne: async () => ({
+            source: Buffer.from(makeRawEmail(terminalId, 'Nominal: Rp 80.000\nNo. Referensi: REF-TERM-01'), 'utf8'),
+            internalDate: threeHoursAgo,
+            envelope: { from: [{ address: 'noreply.livin@bankmandiri.co.id' }], messageId: `<${terminalId}>` },
+          }),
+        };
+        await service.scanRecentMessages();
+        expect((service as any).forcedRetryMessageIdSet.has(terminalId)).toBe(false);
+        expect(service.getDeadLetterQueue()).toHaveLength(1);
+
+        // clearDeadLetterQueue wipes any remaining forced-retry markers.
+        service.retryDeadLetterQueue();
+        expect((service as any).forcedRetryMessageIdSet.has(terminalId)).toBe(true);
+        service.clearDeadLetterQueue();
+        expect((service as any).forcedRetryMessageIdSet.size).toBe(0);
+      } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+    });
+
     it('persists cleared DLQ and processed marks across a service restart', () => {
       const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-dlq-persist-'));
       try {

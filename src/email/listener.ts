@@ -88,6 +88,7 @@ export class EmailListenerService {
   private readonly inFlightMessageIdSet: Set<string> = new Set<string>();
   private readonly failedAttemptMap: Map<string, { attempts: number; lastAttemptAt: number; lastError: string }> = new Map();
   private deadLetterQueue: DeadLetterQueueItem[] = [];
+  private readonly forcedRetryMessageIdSet: Set<string> = new Set<string>();
   private readonly cacheFilePath: string;
   private readonly maxCachedItemsCount: number = 2000;
   private readonly activeScanWaitTimeoutMs: number = 60000;
@@ -302,6 +303,7 @@ export class EmailListenerService {
   public markMessageAsProcessed(messageId: string): void {
     const cleanId = messageId.replace(/^<|>$/g, '');
     this.processedMessageIdSet.add(messageId);
+    this.forcedRetryMessageIdSet.delete(cleanId);
     this.failedAttemptMap.delete(messageId);
     this.failedAttemptMap.delete(cleanId);
     this.failedAttemptMap.delete(`<${cleanId}>`);
@@ -349,6 +351,7 @@ export class EmailListenerService {
    */
   public clearDeadLetterQueue(): void {
     this.deadLetterQueue = [];
+    this.forcedRetryMessageIdSet.clear();
     this.savePersistentCache();
   }
 
@@ -396,6 +399,9 @@ export class EmailListenerService {
       this.failedAttemptMap.delete(dlqItem.messageId);
       this.failedAttemptMap.delete(cleanId);
       this.failedAttemptMap.delete(`<${cleanId}>`);
+      if (cleanId) {
+        this.forcedRetryMessageIdSet.add(cleanId);
+      }
     }
     this.deadLetterQueue = [];
     this.savePersistentCache();
@@ -416,6 +422,7 @@ export class EmailListenerService {
       if (this.isMessageInFlight(item.messageId)) {
         continue;
       }
+      this.forcedRetryMessageIdSet.delete(item.messageId.replace(/^<|>$/g, ''));
       if (this.deadLetterQueue.some(existing => existing.messageId === item.messageId)) {
         continue;
       }
@@ -813,13 +820,17 @@ export class EmailListenerService {
           // Extract clean text content (handles HTML receipts, strips CSS/script, formats tables)
           const cleanBodyText = extractCleanEmailBody(parsedMime.text, parsedMime.html);
 
+          // A DLQ retry must not be terminal-rejected by the scan-window cutoff, otherwise
+          // it would be re-marked processed and silently lost instead of restored to the DLQ.
+          const isForcedRetry = this.forcedRetryMessageIdSet.has(rawMessageId.replace(/^<|>$/g, ''));
+
           // Evaluate through Gate 1: Logic & Dictionary
           const gateResult = evaluateEmailThroughGateOne(
             emailSubject,
             senderAddress,
             cleanBodyText,
             emailDate,
-            searchDate,
+            isForcedRetry ? new Date(0) : searchDate,
             bypassProcessedCache ? new Set<string>() : this.processedReferenceNumberSet
           );
 
